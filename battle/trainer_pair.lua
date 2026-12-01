@@ -1,0 +1,152 @@
+-- Resolve the actual two map objects, not the two battle slots. FRLG pairs
+-- (Twins, Crush Kin, Couples, etc.) can share ONE native trainer record.
+local T={}
+local function num(v) local n=tonumber(v);return n and n>0 and n or nil end
+local function dist(a,b) return (a.px-b.px)^2+(a.py-b.py)^2 end
+local function key(e) return e and (e.scriptKey or (e.def and e.def.scriptKey)) end
+function T.resolve(O,P,sight,space,rematch,opcodes,tidA,tidB,double)
+  local ctx=space and space.vm and space.vm.ctx
+  local selectedId=ctx and (ctx.selectedLocalId or (ctx.specialVars and ctx.specialVars[0x800F]))
+  local selected=selectedId and O.find(selectedId)
+  tidA,tidB=num(tidA),num(tidB)
+  local scripts=space and space.bundle and space.bundle.scripts or {}
+  local byAny=rematch and rematch.byAny or {}
+  local function same(a,b)
+    a,b=num(a),num(b)
+    return a and b and (a==b or (byAny[a] and byAny[a]==byAny[b]))
+  end
+  local function usable(e) return e and e~=P and not e.foreignMap and type(e.px)=='number' and type(e.py)=='number' end
+  local function active(e) return usable(e) and e.visible~=false and not e.hidden and not e.invisible end
+  local function direct(e) return sight and sight.getTrainerId and num(sight.getTrainerId(e)) end
+  -- Some partner scripts call or jump to the shared encounter script. Limit
+  -- the graph traversal to script control flow (never arbitrary text pointers).
+  local function scripted(e,tid)
+    if not tid then return false end
+    local d=direct(e)
+    if d then return same(d,tid) end -- never override a different explicit ID
+    local seen={};local remaining=32
+    local function walk(k,depth)
+      if type(k)=='table' then k=k.listKey end
+      if type(k)=='number' then k=opcodes and opcodes.key(k) or string.format('g3:%08x',k) end
+      if not k or seen[k] or depth>5 or remaining<=0 then return false end
+      seen[k]=true;remaining=remaining-1
+      local rows=scripts[k];if type(rows)~='table' then return false end
+      for _,r in ipairs(rows) do
+        if r.op=='trainerbattle' or r.op=='dotrainerbattle' then
+          if same(r.trainer or r[1],tid) then return true end
+        elseif r.op=='goto' or r.op=='call' or r.op=='goto_if' or r.op=='call_if' then
+          local conditional=r.op=='goto_if' or r.op=='call_if'
+          if walk(r.target or r[conditional and 2 or 1],depth+1) then return true end
+        end
+      end
+      return false
+    end
+    return walk(key(e),0)
+  end
+  local function best(tid,exclude,anchor,preferSelected,visibleOnly)
+    local found,score
+    local function consider(e)
+      if not usable(e) or e==exclude or (visibleOnly and not active(e)) then return end
+      if not scripted(e,tid) then return end
+      local d=dist(e,anchor)+(active(e) and 0 or 10000000)
+      if preferSelected and e==selected then d=d-100000000 end
+      if not score or d<score then found,score=e,d end
+    end
+    consider(selected)
+    for _,lid in ipairs(O._order or {}) do consider(O.find(lid)) end
+    return found
+  end
+  local a=tidA and best(tidA,nil,P,true,false) or nil
+  if not a and usable(selected) then
+    if not tidA or (not direct(selected) and sight and sight.isTrainerType and sight.isTrainerType(selected)) then a=selected end
+  end
+  local b
+  if double then
+    if tidB and not same(tidA,tidB) then
+      b=best(tidB,a,a or P,false,false)
+    elseif a then
+      -- Shared-record double. Only recruit a real visible matching actor;
+      -- never grab the nearest unrelated NPC or duplicate a solo trainer.
+      local shared=tidA or direct(a)
+      b=shared and best(shared,a,a,false,true) or nil
+      -- Same script is sufficient when the native trainer ID was unavailable.
+      if not b and not shared and key(a) then
+        local score
+        for _,lid in ipairs(O._order or {}) do
+          local e=O.find(lid)
+          if e~=a and active(e) and key(e)==key(a) then
+            local d=dist(e,a);if not score or d<score then b,score=e,d end
+          end
+        end
+      end
+    end
+  end
+  return a,a and tonumber(a.localId) or nil,b
+end
+-- Render-only placement. Try a direct sweep, then a bounded walkable-tile
+-- route; a participant must never remain blocked by its own original cell.
+function T.place(A,ar,legal,a,b)
+  local function pos(e) return e and {x=e.px+8,y=e.py+8} end
+  local pa,pb=pos(a),pos(b)
+  if not pb then return pa and (A.segment(pa,ar.right,legal) and ar.right or pa),nil end
+  local function reachable(start)
+    if not start then return function() return true end end
+    local seen=nil
+    local function tile(x,y) return math.floor(x/16),math.floor(y/16) end
+    local function center(x,y) return {x=x*16+8,y=y*16+8} end
+    local function id(x,y) return x..':'..y end
+    local function flood()
+      seen={};local sx,sy=tile(start.x,start.y);local q={};local first=1
+      local function add(x,y,from)
+        if seen[id(x,y)] or math.abs(x-sx)>12 or math.abs(y-sy)>12 then return end
+        local p=center(x,y)
+        if legal(p.x,p.y) and A.segment(from,p,legal) then seen[id(x,y)]=true;q[#q+1]={x=x,y=y,p=p} end
+      end
+      for dx=-1,1 do for dy=-1,1 do add(sx+dx,sy+dy,start) end end
+      while first<=#q and first<=625 do
+        local c=q[first];first=first+1
+        add(c.x+1,c.y,c.p);add(c.x-1,c.y,c.p);add(c.x,c.y+1,c.p);add(c.x,c.y-1,c.p)
+      end
+    end
+    return function(p)
+      if A.segment(start,p,legal) then return true end
+      if not seen then flood() end
+      local x,y=tile(p.x,p.y)
+      return seen[id(x,y)] and A.segment(center(x,y),p,legal) or false
+    end
+  end
+  local reachA,reachB=reachable(pa),reachable(pb)
+  local candidates={}
+  for _,inset in ipairs({0,6,12,18,-6,-12,24}) do
+    for _,side in ipairs({0,7,-7,14,-14,21,-21,28,-28}) do
+      local p={x=ar.right.x-ar.dx*inset-ar.dy*side,y=ar.right.y-ar.dy*inset+ar.dx*side}
+      local along=(p.x-ar.center.x)*ar.dx+(p.y-ar.center.y)*ar.dy
+      if along>=math.max(4,ar.span*.18) and legal(p.x,p.y) and A.distance(p,ar.left)>=12 then
+        local near=false
+        for _,h in ipairs(ar.home or {}) do if A.distance(p,h)<(ar.compact and 5 or 8) then near=true;break end end
+        if not near then candidates[#candidates+1]={p=p,score=math.abs(inset)*.9+math.abs(side)*.45} end
+      end
+    end
+  end
+  local ca,cb={},{}
+  for _,c in ipairs(candidates) do
+    if reachA(c.p) then ca[#ca+1]=c end
+    if reachB(c.p) then cb[#cb+1]=c end
+  end
+  local bestA,bestB,score
+  for _,x in ipairs(ca) do for _,y in ipairs(cb) do
+    local sep=A.distance(x.p,y.p)
+    if sep>=(ar.compact and 9 or 12) then
+      local cost=x.score+y.score+math.abs(sep-14)*.35
+      if not score or cost<score then bestA,bestB,score=x.p,y.p,cost end
+    end
+  end end
+  if bestB then return pa and bestA or nil,bestB end
+  -- Tight arena: keep an actor in place if it has no collision-safe station.
+  -- Still relocate the other if possible; never overlap the two trainers.
+  bestA=pa;bestB=pb
+  for _,x in ipairs(ca) do if A.distance(x.p,pb)>=10 then bestA=x.p;break end end
+  for _,y in ipairs(cb) do if not bestA or A.distance(y.p,bestA)>=10 then bestB=y.p;break end end
+  return bestA,bestB
+end
+return T

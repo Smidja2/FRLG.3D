@@ -1,0 +1,198 @@
+-- Verified FireRed BPRE signposts. Local zero-based metatile coordinates.
+local M={maps={},ids={}}
+M.maps["CeladonCity"]={
+ ["26:11"]=0x002,
+ ["18:14"]=0x002,
+ ["33:16"]=0x003,
+ ["22:18"]=0x002,
+ ["33:23"]=0x002,
+ ["38:23"]=0x002,
+ ["45:23"]=0x003,
+ ["16:31"]=0x168,
+}
+M.maps["CeruleanCity"]={
+ ["27:21"]=0x168,
+ ["20:25"]=0x002,
+ ["11:28"]=0x002,
+ ["19:32"]=0x003,
+}
+M.maps["CinnabarIsland"]={
+ ["12:3"]=0x002,
+ ["22:5"]=0x168,
+}
+M.maps["FuchsiaCity"]={
+ ["22:7"]=0x002,
+ ["11:10"]=0x339,
+ ["17:10"]=0x28F,
+ ["35:10"]=0x28F,
+ ["41:10"]=0x28F,
+ ["38:16"]=0x28F,
+ ["17:18"]=0x296,
+ ["26:18"]=0x002,
+ ["31:18"]=0x002,
+ ["31:31"]=0x169,
+ ["5:32"]=0x168,
+}
+M.maps["LavenderTown"]={
+ ["12:4"]=0x002,
+ ["21:7"]=0x002,
+ ["7:11"]=0x002,
+ ["15:11"]=0x002,
+}
+M.maps["PalletTown"]={
+ ["4:7"]=0x2AD,
+ ["13:7"]=0x2AD,
+ ["9:11"]=0x002,
+ ["5:14"]=0x003,
+ ["16:16"]=0x002,
+}
+M.maps["PewterCity"]={
+ ["19:7"]=0x002,
+ ["11:16"]=0x168,
+ ["39:19"]=0x002,
+ ["31:25"]=0x002,
+ ["20:30"]=0x003,
+}
+M.maps["Route1"]={
+ ["9:31"]=0x002,
+}
+M.maps["Route10"]={
+ ["7:21"]=0x002,
+ ["6:42"]=0x002,
+ ["15:59"]=0x002,
+}
+M.maps["Route11"]={
+ ["3:7"]=0x002,
+}
+M.maps["Route12"]={
+ ["17:13"]=0x002,
+ ["15:69"]=0x002,
+}
+M.maps["Route13"]={
+ ["37:6"]=0x003,
+ ["41:12"]=0x002,
+ ["21:14"]=0x003,
+}
+M.maps["Route14"]={
+ ["17:12"]=0x002,
+}
+M.maps["Route15"]={
+ ["41:11"]=0x002,
+}
+M.maps["Route16"]={
+ ["33:11"]=0x002,
+ ["6:17"]=0x002,
+}
+M.maps["Route17"]={
+ ["12:53"]=0x327,
+ ["12:68"]=0x327,
+ ["12:83"]=0x327,
+ ["12:97"]=0x002,
+ ["12:125"]=0x355,
+ ["11:157"]=0x002,
+}
+M.maps["Route18"]={
+ ["37:7"]=0x002,
+ ["52:7"]=0x002,
+}
+M.maps["Route19"]={
+ ["13:12"]=0x002,
+}
+M.maps["Route2"]={
+ ["14:12"]=0x002,
+ ["7:73"]=0x002,
+}
+M.maps["Route20"]={
+ ["64:8"]=0x002,
+ ["68:14"]=0x002,
+}
+M.maps["Route22"]={
+ ["7:12"]=0x002,
+}
+M.maps["Route23"]={
+ ["3:31"]=0x002,
+}
+M.maps["Route25"]={
+ ["48:4"]=0x169,
+}
+M.maps["Route3"]={
+ ["72:11"]=0x002,
+}
+M.maps["Route4"]={
+ ["18:7"]=0x002,
+ ["34:7"]=0x002,
+}
+M.maps["Route5"]={
+ ["32:32"]=0x002,
+}
+M.maps["Route6"]={
+ ["21:15"]=0x002,
+}
+M.maps["Route7"]={
+ ["5:14"]=0x002,
+}
+M.maps["Route8"]={
+ ["16:5"]=0x002,
+}
+M.maps["Route9"]={
+ ["29:7"]=0x002,
+}
+M.maps["SaffronCity"]={
+ ["29:14"]=0x002,
+ ["42:14"]=0x30C,
+ ["50:14"]=0x30C,
+ ["49:22"]=0x002,
+ ["13:25"]=0x002,
+ ["54:25"]=0x003,
+ ["18:30"]=0x33C,
+ ["29:31"]=0x002,
+ ["40:38"]=0x32F,
+}
+M.maps["SaffronCity_Connection"]={
+ ["19:7"]=0x002,
+ ["32:7"]=0x30C,
+ ["40:7"]=0x30C,
+ ["39:15"]=0x002,
+ ["3:18"]=0x002,
+ ["44:18"]=0x003,
+ ["8:23"]=0x33C,
+ ["19:24"]=0x002,
+ ["30:31"]=0x32F,
+}
+M.maps["VermilionCity"]={
+ ["33:6"]=0x002,
+ ["10:17"]=0x002,
+ ["45:17"]=0x003,
+ ["34:18"]=0x002,
+ ["10:24"]=0x168,
+}
+M.maps["ViridianCity"]={
+ ["23:1"]=0x003,
+ ["32:10"]=0x168,
+ ["20:16"]=0x002,
+ ["20:31"]=0x003,
+}
+M.ids[0x002]=true
+M.ids[0x003]=true
+M.ids[0x168]=true
+M.ids[0x169]=true
+M.ids[0x28F]=true
+M.ids[0x296]=true
+M.ids[0x2AD]=true
+M.ids[0x30C]=true
+M.ids[0x327]=true
+M.ids[0x32F]=true
+M.ids[0x339]=true
+M.ids[0x33C]=true
+M.ids[0x355]=true
+-- The full Saffron layout is not in the 37-map cropped height table.
+function M.fullSaffron(L)
+ if not L or (L.trueWidth or L.width)~=66 or (L.trueHeight or L.height)~=55 then return false end
+ local hits=0
+ for key,mid in pairs(M.maps.SaffronCity) do
+  local x,y=key:match("^(%d+):(%d+)$")
+  if L:midAt(tonumber(x),tonumber(y))==mid then hits=hits+1 end
+ end
+ return hits>=8
+end
+return M

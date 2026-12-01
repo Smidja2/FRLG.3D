@@ -1,0 +1,33 @@
+{
+  "id": "voxel_world_gen3",
+  "name": "FireRed 3D",
+  "version": "4.14.6-alpha",
+  "api": 2,
+  "entry": "main.lua",
+  "profile": "content",
+  "category": "GAMEPLAY",
+  "games": [
+    "firered",
+    "leafgreen"
+  ],
+  "game_version": ">=0.4.8 <0.5.0",
+  "priority": 100,
+  "dependencies": [],
+  "optional_dependencies": [
+    "omni_ui"
+  ],
+  "conflicts": [
+    "PORYGONAL_OVERWORLD_CHARACTERS",
+    "GEN1_N64_NPC_REPLACEMENT",
+    "FRLG_OVERWORLD_BATTLE_RANCH",
+    "frlg_3d_character_starter_select",
+    "GEN1_N64_NPC_REPLACEMENT_RUMBLE"
+  ],
+  "permissions": [
+    "engine_internals"
+  ],
+  "description": "Recreates FireRed and LeafGreen in 3D with third-person exploration, animated characters, starter selection, expanded story events and seamless overworld battles. Includes a custom cinematic 3D Oak lab interior. Includes all eight approved custom 3D gym meshes with live puzzle tile updates. Adds shared cinematic Pok\u00e9 Mart and Pok\u00e9mon Center interiors, including upstairs and the larger One Island Center, and 1.3x vertical Mart exterior scaling for verified custom meshes. Lowers indoor tables and service counters, including Oak starter table and Pok\u00e9 Ball placement. Adds five original-size, vertex-painted Elite Four and Champion arenas with native warp and event handling. Adds Indigo Plateau lobby and Hall of Fame at native tile scale. Caps individual model and stage image textures at 64 pixels; preserves map artwork and masks. Adds optional non-blocking battle intro camera, native-event Pok\u00e9 Ball flight and victory celebration. Adds 53 environment-selected battle stages, mode toggle and automatic fallback; native battle state unchanged. Fixes staged battle presentation to match the physical playfield resolution. Adds 19 approved mainland Kanto cave meshes with native tile alignment, third-person camera, shared stone textures, sampled floor heights, and animated inland water. Native cave scripts remain authoritative. Third-person camera by default in custom building interiors, optional fixed cinematic view, and roof-only occlusion transparency indoors and in custom caves. Adds seven Pokemon Tower floors and eleven Silph Co floors plus elevator, with native collision and tile-change handling. Fixes Pokemon Tower decorative wall faces and guardian bases incorrectly modeled as steps. Pokemon Tower: unified warp-linked stair flights and six varied memorial styles constrained to native blocked tiles. Recesses six downward stair flights in Pokemon Tower into open floor wells, with signed packed heights. Pokemon Tower Gothic Remaster: continuous masonry, subdued stone floors, carved arch details, memorial offerings and separate camera-aware vaults. Integrates Safari V4, Rocket Hideout V2, Game Corner, Pokemon Mansion, Power Plant and Viridian Forest V5 with shared textures and packed meshes. Celadon Department Store interiors and scoped League door capture fix. Revised Department Store staircase geometry. Integrates S.S. Anne V2 (25 maps), Fighting Dojo, Pewter Museum, corrected Cinnabar Laboratory, Celadon Mansion, Bill's Cottage, Day Care, Bike Shop and Red/Blue houses with shared packed meshes. Adds a pre-starter household scene with the unselected protagonist and Mom; preserves native starter and Green outfit progression. Restores original player, NPC and selection character UV atlases after 64px character texture regression; environment texture caps unchanged. Delegates custom indoor and cave warp approaches and exits to native Player.tryMove using live collision warp events, preserving free movement elsewhere. Consolidated mainland Kanto baseline: Gatehouses V2 (18 maps), Fan Club, Copycat House, Prize Exchange and Lavender Pokemon House (5 maps), static Copycat dolls, and ROM-verified warp approach fallback. Native warp destinations and collision unchanged. Adds 34 ROM-matched mainland residential and Underground Path maps using 17 unique shared packed meshes, lowered service furniture, solid separate roofs and native warp handoff. Adds native-tile-aligned Indigo Plateau staircase and bollards plus Route 23 maze stones, gate arches, walls and guardians. Preserves the existing League building, original statues, terrain, collision and warps.",
+  "github": "Tooandorisu/Voxel-Diorama",
+  "experimental": true,
+  "affects_link": false
+}
