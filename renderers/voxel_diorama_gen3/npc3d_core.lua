@@ -916,6 +916,56 @@ end
 -- Assign a Gen3 live object to its captured field billboard by feet position;
 -- only the currently visible, renderer-approved actors are replaced.
 -- No object creation/deletion and no override of FireRed's native events.
+-- Decorative Chansey assistant for native FRLG healing rooms only.
+-- Shared layout fingerprints plus the live Nurse GFX avoid map-name aliases,
+-- scripted duplicates, upstairs link rooms and unrelated nurse-like NPCs.
+local function prepareCenterAssistant(all,provider,settings,Engine,cell,counts)
+  local def=provider and provider.def
+  if not def then
+    local Map=Engine.get('src.core.game3.map')
+    def=Map and Map.currentDef and Map.currentDef()
+  end
+  local l=def and def.midLayout
+  if not (l and l.midAt) then return end
+  local w,h=l.trueWidth or l.width,l.trueHeight or l.height
+  local nx,ny
+  if w==15 and h==10 then nx,ny=7,2
+  elseif w==19 and h==11 then nx,ny=5,2
+  elseif w==25 and h==18 then nx,ny=13,10
+  else return end
+  if l:midAt(nx-1,ny-1)~=0x2ab or l:midAt(nx-3,ny+1)~=0x2b9
+      or l:midAt(nx+3,ny+1)~=0x2bd then return end
+  local nurse
+  for _,o in ipairs(all) do
+    if not o._npc3dNeighbor and not o.foreignMap and not o.hidden and not o.invisible
+        and type(o.px)=='number' and type(o.py)=='number' then
+      local gfx=numericGfx(o)
+      local dx,dy=o.px/cell-nx,o.py/cell-ny
+      if gfx==64 and math.abs(dx)<0.5 and math.abs(dy)<0.5 then nurse=o end
+      -- A native Chansey in the service bay owns its own rendering.
+      if gfx==117 and math.abs(dx)<=2 and math.abs(dy)<=1 then return end
+    end
+  end
+  if not nurse then return end
+  local a=assetFor('pokemon_chansey')
+  if not a then return end
+  -- Center of the free tile immediately to Joy's right, behind the desk.
+  -- A 70% scale leaves a gap to Joy, the PC and the counter front.
+  local scale=0.70*math.max(0.5,math.min(1.07,tonumber(settings.npcModelScale) or 1))
+  local x,y=(nx+1.5)*cell,(ny+0.46)*cell
+  local lr,lg,lb=1,1,1
+  for _,v in ipairs(visible) do
+    if v.key=='nurse_joy' and math.abs(v.x-(nx+0.5)*cell)<cell then
+      lr,lg,lb=v.lr or 1,v.lg or 1,v.lb or 1;break
+    end
+  end
+  visible[#visible+1]={id='center_chansey:'..tostring(provider and provider.mapId),
+    key='pokemon_chansey',asset=a,x=x,y=y,z=-(a.minHeight or 0)*scale,
+    lr=lr,lg=lg,lb=lb,facing='down',moving=false,running=false,scale=scale,
+    t=(love.timer and love.timer.getTime and love.timer.getTime()) or 0}
+  counts.centerChansey=1
+end
+
 function NPC.prepare(shown,playerActor,provider,settings,Engine,cell,footInset)
   visible={}
   NPC.style=settings.npcShading or 'n64'
@@ -1404,6 +1454,31 @@ function NPC.prepare(shown,playerActor,provider,settings,Engine,cell,footInset)
       hasLastPlayerGroundZ=true
     end
   end
+  -- Explicit battle participants are owned by the battle renderer, not the
+  -- native sprite capture. Replace any ordinary matched row, and submit the
+  -- same existing model even when the native actor atlas omitted it.
+  for _,b in ipairs(settings.battleTrainerCast or {}) do
+    local e=b.actor
+    local rival=TrainerIdentity and TrainerIdentity.rivalModel(b.trainerId,e and numericGfx(e),b.mapId or mapId,Engine)
+    local key=rival or b.model or (e and modelFor(e,Engine)) or
+      (TrainerIdentity and TrainerIdentity.battleModel(b.trainerId,Engine,assetIndex or {}))
+    local asset=key and assetFor(key)
+    local floor=nil
+    if type(settings.playerGroundAt)=='function' then
+      local ok,z=pcall(settings.playerGroundAt,b.x,b.y)
+      if ok and type(z)=='number' then floor=z end
+    end
+    if asset and floor~=nil then
+      local id=e and (e._npc3dId or tostring(e)) or ('battle-trainer:'..tostring(b.slot))
+      for i=#visible,1,-1 do if visible[i].id==id then table.remove(visible,i) end end
+      visible[#visible+1]={id=id,key=key,asset=asset,x=b.x,y=b.y,z=floor,
+        lr=1,lg=1,lb=1,heading=b.heading,facing=e and e.facing or 'down',
+        moving=false,running=false,scale=tonumber(settings.npcModelScale) or 1,
+        t=(love.timer and love.timer.getTime and love.timer.getTime()) or 0}
+      counts.battleTrainerCast=(counts.battleTrainerCast or 0)+1
+      counts.battleTrainerModels=counts.battleTrainerModels or {};counts.battleTrainerModels[b.slot]=key
+    end
+  end
   -- Test50: single authoritative hero per draw. No afterimage from a
   -- stale, previously captured player or an actor with avatar graphics.
   do
@@ -1522,6 +1597,7 @@ function NPC.prepare(shown,playerActor,provider,settings,Engine,cell,footInset)
   else
     flyState={}
   end
+  prepareCenterAssistant(all,provider,settings,Engine,cell,counts)
   counts.map=mapId
   lastAudit=counts
 

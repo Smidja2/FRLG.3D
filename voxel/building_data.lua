@@ -229,4 +229,6 @@ M.anchors[200]={{392,-24}}
 M.anchors[201]={{392,632}}
 M.anchors[202]={{-24,328}}
 M.anchors[203]={{776,328}}
+table.insert(M.maps["PewterCity"],{"buildings/098.bin",16,127.5625,493.4375,204.5,504.25,-256.9375,192.25,18})
+table.insert(M.maps["PewterCity"],{"buildings/098.bin",16,512.6875,190.875,589.625,201.6875,128.1875,-110.3125,13})
 return M

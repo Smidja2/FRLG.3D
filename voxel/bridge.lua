@@ -49,7 +49,7 @@ function Bridge.isHarbor(def) return def and Cells.family()=="frlg" and Bridge.l
 local movementStatus = nil
 function Bridge.setMovementStatus(fn) movementStatus = fn end
 function Bridge.setGroundReader(fn) NewGround.setReader(fn) end
-function Bridge.setFoliageReader(fn) Scene.setFoliageReader(fn);use("gym_interior").setReader(fn);use("cave_interior").setReader(fn) end
+function Bridge.setFoliageReader(fn) Scene.setFoliageReader(fn);use("gym_interior").setReader(fn);use("cave_interior").setReader(fn);use("ember_exterior").setReader(fn);use("island_exterior").setReader(fn) end
 
 local CELL = 16
 -- what a fully shadowed top is multiplied by: a cool, sky-lit shade
@@ -367,7 +367,8 @@ end
 function Bridge.nativeInteriorNow()
   local M = Engine.get("src.core.game3.map")
   local d=M and M.currentDef and M.currentDef()
-  if Bridge.isHarbor(d) then
+  local seviiHarbor= M and d and Bridge.caveSpec(d,M.current)
+  if Bridge.isHarbor(d) or (seviiHarbor and seviiHarbor.asset=="Sevii_Shared_Harbor") then
     local sp=Engine.get('src.core.game3.scripting.space')
     if sp and (sp._pendingOnFrame or (sp.vm and sp.vm.isRunning and sp.vm:isRunning())) then return true end
   end
@@ -669,6 +670,7 @@ function Bridge.setBattleView(view)
   Scene.battleDrawError = nil
 end
 function Bridge.battleDrawError() return Scene.battleDrawError end
+function Bridge.battleTrainerCast() return battleView and battleView.cast end
 function Bridge.isBattleStage() return battleView and battleView.stage~=nil or false end
 function Bridge.battleGym() local g=Bridge.gymNow();return g and g.asset end
 function Bridge.battleMapName() local M=Engine.get("src.core.game3.map");local d=M and M.currentDef and M.currentDef();if d and d.midLayout then local c=Bridge.caveSpec(d,M.current);local g=Gym.match(d,M.current);return c and c.name or (g and (g[4]=="tower" or g[4]=="silph") and g[1]) or Region.nameForLayout(d.midLayout) or Bridge.landmarks.name(d.midLayout) end end
@@ -2727,6 +2729,7 @@ function Bridge.renderPending(R)
   local links = Persistent.reachable(provider,world,allowed)
   local id=tostring(provider.mapId)
   if state.gateSkipped and state.gateSkipped~=id then state.gateSkipped=nil end
+  Persistent.selectVariant(provider)
   local e = Persistent.get(provider.mapId,scaleH)
   if e and e.gym then
     Persistent.refreshGym(provider,scaleH,e)
@@ -3290,9 +3293,9 @@ function Bridge.renderPending(R)
     -- Third-person fog is fixed in world units: wheel moves the eye, not fog.
     -- N64 DISTANCE FOG: closes in before the built area ends, so unbuilt
     -- or cut-off terrain at the edge is never seen (fog = the sky colour)
-    fogStrength = not e.paintedLab and settings.n64Fog ~= false and 1 or 0,
-    fogStart = cam.placed and (({verynear=48,near=80,normal=150,far=280,veryfar=450,extreme=720})[settings.fogRange or "normal"] or 150) or cam.dist,
-    fogEnd = cam.placed and (({verynear=160,near=260,normal=430,far=650,veryfar=900,extreme=1400})[settings.fogRange or "normal"] or 430) or cam.dist*2,
+    fogStrength = not e.paintedLab and (settings.n64Fog ~= false or e.scenerySea~=nil) and 1 or 0,
+    fogStart = settings.n64Fog==false and e.scenerySea and cam.far*0.78 or cam.placed and (({verynear=48,near=80,normal=150,far=280,veryfar=450,extreme=720})[settings.fogRange or "normal"] or 150) or cam.dist,
+    fogEnd = settings.n64Fog==false and e.scenerySea and cam.far*0.97 or cam.placed and (({verynear=160,near=260,normal=430,far=650,veryfar=900,extreme=1400})[settings.fogRange or "normal"] or 430) or cam.dist*2,
     shadows = settings.shadows,
     xray = settings.xray,
     silhouetteOpacity = settings.silhouetteOpacity,
@@ -3345,7 +3348,15 @@ function Bridge.renderPending(R)
       sh:send("uRadius", 0.006 * rh * k)
       sh:send("uStart", 0.42)
     end
-    love.graphics.draw(target, 0, 0, 0, pw / rw, ph / rh)
+    -- Use the actual canvas extents, not the requested pixel budget, when
+    -- resolving the private scene into its presentation-sized canvas.
+    if settings.mobileFullView and isOutdoor(provider.def) and not e.cave and not e.paintedLab and not e.customZone and not battleView then
+      local sw,sh=target:getDimensions()
+      local dw,dh=final:getDimensions()
+      love.graphics.draw(target, 0, 0, 0, dw / sw, dh / sh)
+    else
+      love.graphics.draw(target, 0, 0, 0, pw / rw, ph / rh)
+    end
     love.graphics.pop()
   end
   -- the field-move cut-in (Fly, Surf, Cut...), flat over it all: the world
@@ -3487,8 +3498,42 @@ function Bridge.install()
       and (staged or state.mobileWorldPass or state.inWorld or battleView~=nil or (state.final~=nil and R.worldOverride==state.final))
   end
   local function fullMetrics(R)
+    -- Display.present owns the complete outdoor frame, including the early
+    -- native playfield calculation before beginWorldPass sets inWorld.
+    if state.mobileOutdoorFrame then return state.mobileOutdoorFrame end
     if not ownsWorld(R) then return nil end
     return Mobile.windowMetrics(settings.mobileFullView,Viewport)
+  end
+  local Display = Engine.get("src.core.game3.display")
+  local Skin = Engine.get("src.core.TouchSkin")
+  if Display and type(Display.present)=="function" then
+    local present = Display.present
+    Display.present = function(game,w,h,...)
+      local Map = Engine.get("src.core.game3.map")
+      local def = Map and Map.currentDef and Map.currentDef()
+      local Battle = Engine.get("src.core.game3.battle")
+      local Stack = Engine.get("src.ui.game3.stack")
+      local outdoor = def and (OUTDOOR_TYPES[tonumber(def.mapType)] or Bridge.isHarbor(def))
+      if not outdoor or not Bridge.active() or Bridge.nativeInteriorNow() or Bridge.customInteriorNow()
+          or (game and game.phase and game.phase~="field")
+          or (Battle and Battle.isActive and Battle.isActive())
+          or (Stack and Stack.fullscreen and Stack.fullscreen())
+          or blockingState()=="shop" or blockingState()=="seagallop" then
+        return present(game,w,h,...)
+      end
+      local m=Mobile.windowMetrics(settings.mobileFullView or Mobile.isMobile(game),Viewport)
+      if not m then return present(game,w,h,...) end
+      -- The scope is set before native frameRects, fitScale, worldViewSize
+      -- or any touch-skin playfield computation. Restore it even on errors.
+      local previous=state.mobileOutdoorFrame
+      state.mobileOutdoorFrame=m
+      local result={pcall(Mobile.outdoorFrame,Viewport,Skin,m,present,game,...)}
+      state.mobileOutdoorFrame=previous
+      state.mobileWorldPass=false
+      if not result[1] then error(result[2],0) end
+      table.remove(result,1)
+      return unpack(result)
+    end
   end
   if Playfield and type(Playfield.cutout)=="function" then
     local cutout=Playfield.cutout
@@ -3603,7 +3648,7 @@ function Bridge.install()
   local origBegin = Renderer.beginWorldPass
   Renderer.beginWorldPass = function(self, ...)
     state.inWorld = true
-    state.mobileWorldPass = settings.mobileFullView and ownsWorld(self) or false
+    state.mobileWorldPass = state.mobileOutdoorFrame~=nil or (settings.mobileFullView and ownsWorld(self) or false)
     if ownsWorld(self) then
       -- The engine may already have opened a cropped window capture; release
       -- its ownership before allocating/rendering our full-aspect 3D scene.
@@ -3620,7 +3665,34 @@ function Bridge.install()
     local metrics=fullMetrics(self)
     local r
     local final=stageCanvas and self.worldOverride==stageCanvas and stageCanvas or state.final
-    if metrics and final and self.worldOverride==final then
+    local Map=Engine.get("src.core.game3.map")
+    local def=Map and Map.currentDef and Map.currentDef()
+    local outdoorMobile=(state.mobileOutdoorFrame~=nil or (settings.mobileFullView and def and isOutdoor(def)))
+      and not Bridge.nativeInteriorNow() and not Bridge.customInteriorNow() and not battleView
+      and not (stageCanvas and self.worldOverride==stageCanvas)
+    if outdoorMobile and final and self.worldOverride==final then
+      -- Even when Display.present opened a full window, the native blitter
+      -- still assumes the override is already sized for its own viewport.
+      -- Always explicitly normalize this outdoor frame and retain the UI pass.
+      local m=metrics or Mobile.windowMetrics(true,Viewport)
+      if m then
+        m.normalizeOutdoor=true
+        local result={pcall(Mobile.presentFrame,self,origFrame,Viewport,ShaderFX,m,final,...)}
+        local ok,err=result[1],result[2]
+        table.remove(result,1);r=result
+        state.mobileWorldPass=false
+        if not ok then error(err,0) end
+      else
+        r={origFrame(self,...)}
+        state.mobileWorldPass=false
+      end
+    elseif state.mobileOutdoorFrame then
+      -- No owned 3D world this frame (e.g. cold-load native fallback).
+      Mobile.openWorldViewport(true,Viewport,state.mobileOutdoorFrame)
+      love.graphics.setCanvas();love.graphics.origin();love.graphics.setScissor()
+      r={origFrame(self,...)}
+      state.mobileWorldPass=false
+    elseif metrics and final and self.worldOverride==final then
       local result={pcall(Mobile.presentFrame,self,origFrame,Viewport,ShaderFX,metrics,final,...)}
       local ok,err=result[1],result[2]
       table.remove(result,1);r=result

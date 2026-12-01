@@ -7,9 +7,38 @@ M["Route6"]={{2,23,421,-3,1},{3,23,422,-3,1},{4,23,422,-3,1},{5,23,422,-3,1},{6,
 M["ViridianCity"]={{11,26,421,53,1},{12,26,422,53,1},{13,26,422,53,1},{14,26,422,53,1},{15,26,422,53,1},{16,26,423,53,1},{11,27,429,53,1},{12,27,430,53,2},{13,27,430,53,2},{14,27,430,53,2},{15,27,430,53,2},{16,27,431,53,1},{11,28,429,53,1},{12,28,430,53,2},{13,28,430,53,2},{14,28,430,53,2},{15,28,430,53,2},{16,28,431,53,1},{11,29,429,53,1},{12,29,430,53,2},{13,29,430,53,2},{14,29,430,53,2},{15,29,430,53,2},{16,29,431,53,1},{11,30,429,53,1},{12,30,430,53,2},{13,30,430,53,2},{14,30,430,53,2},{15,30,430,53,2},{16,30,431,53,1}}
 function M.apply(g,name,w,h,cellAt,tick)
   g.pondCoverage={};g.pondLevel={}
+  if name=='Route25' and w==72 and h==20 then
+    g.capePond={}
+    for _,left in ipairs({43,54}) do
+      local valid=true;local low=math.huge
+      for _,o in ipairs(M.Route25) do
+        if o[1]>=left and o[1]<left+6 then
+          local k=o[2]*w+o[1]+1;local c=cellAt(o[1],o[2])
+          if not c or c.mid~=o[3] or not g.surface[k] or (g.coastalCoverage and g.coastalCoverage[k]) then valid=false end
+        end
+      end
+      -- Find the lowest neighboring bank, not the old flattened water cells.
+      for y=8,12 do for x=left-1,left+6 do
+        if x==left-1 or x==left+6 or y==8 or y==12 then
+          local z=g.surface[y*w+x+1]
+          if z then for j=1,4 do low=math.min(low,z[j]) end end
+        end
+      end end
+      if valid and low<math.huge then
+        local level=math.min(left==43 and 149 or 163,low-2)
+        local spec={cx=(left+3)*16,cy=10.5*16,z=level}
+        for y=9,11 do for x=left,left+5 do
+          local k=y*w+x+1;local c=cellAt(x,y)
+          g.capePond[k]=spec;g.pondCoverage[k]=1;g.pondLevel[k]=level
+          if c.kind=='water' then g.surfSurface=g.surfSurface or {};g.surfSurface[k]=level end
+          if tick then tick() end
+        end end
+      end
+    end
+  end
   for _,o in ipairs(M[name] or {}) do
     local x,y=o[1],o[2];local c=cellAt(x,y);local k=y*w+x+1
-    if c and c.mid==o[3] and g.surface[k] and not (g.coastalCoverage and g.coastalCoverage[k]) then
+    if c and c.mid==o[3] and g.surface[k] and not (g.capePond and g.capePond[k]) and not (g.coastalCoverage and g.coastalCoverage[k]) then
       local z=o[4];g.pondCoverage[k]=o[5];g.pondLevel[k]=z
       if o[5]==2 then g.surface[k]={z,z,z,z} end
       if c.kind=='water' then g.surfSurface=g.surfSurface or {};g.surfSurface[k]=z end

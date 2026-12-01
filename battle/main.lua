@@ -131,6 +131,7 @@ return function(mod, charactersReady)
     if not wild then
       enemy,id,enemyB=TrainerPair.resolve(O,P,req('src.core.game3.trainer_sight'),Space,req('src.core.game3.vs_seeker_data'),req('src.core.game3.scripting.opcodes'),trainerId,trainerIdB,double)
     end
+    if not wild and not enemy and trainerId then return nil,'trainer actor not available in overworld' end
     local origin={x=P.px+8,y=P.py+8};local elev=C.elevationAt(math.floor(origin.x/16),math.floor(origin.y/16))
     local def=Map.currentDef();local L=def and def.midLayout;if not L then return nil,'map layout unavailable' end
     local w,h=L.trueWidth or L.width,L.trueHeight or L.height
@@ -401,7 +402,7 @@ return function(mod, charactersReady)
     lg.push('all')
     local ok,err=pcall(function()
       if W.setBattleCameraSession then W.setBattleCameraSession(S.camera) end
-      local view={center=ar.center,camera=Cinematic.camera(S,B._phase,cinematicEnabled()),stage=S.stage and Stage.load(S.stage),ground=S.stage and ar.ground,draw=function(shader)
+      local view={cast={},center=ar.center,camera=Cinematic.camera(S,B._phase,cinematicEnabled()),stage=S.stage and Stage.load(S.stage),ground=S.stage and ar.ground,draw=function(shader)
         local yes,why=pcall(drawMons,shader,lg.draw)
         if yes then drew=true else drawError=tostring(why) end
       end}
@@ -419,6 +420,22 @@ return function(mod, charactersReady)
         local pos=S.enemyBPos or ar.right
         local eh=trainerHeading(4,pos,{x=-ar.dx,y=-ar.dy},S.enemyB)
         restoreE2=temporaryActor(S.enemyB,pos,face(math.sin(eh),math.cos(eh)),eh)
+      end
+      -- Direct render-only cast. Map-triggered opponents need not have an
+      -- atlas sprite or object script. A portrait-only opponent is allowed
+      -- on a separate stage, never inserted into the actual map.
+      -- Battle.getState is authoritative once the native battle has begun.
+      -- The setup snapshot can contain an older or missing scripted trainer ID.
+      local live=B.getState()
+      local function cast(e,pos,slot,tid)
+        if not e and not (S.stage and tid) then return end
+        local heading=e and e._frlgBattleHeading or trainerHeading(slot,pos,{x=-ar.dx,y=-ar.dy},nil)
+        view.cast[#view.cast+1]={actor=e,slot=slot,trainerId=tid,model=TrainerPair.storyModel(tid),mapId=S.map or Map.current,
+          x=pos.x+(e and e.raiseX or 0),y=pos.y+4+(e and e.raiseY or 0),heading=heading}
+      end
+      if not S.wild then
+        cast(S.enemy,S.enemyPos or ar.right,2,(live and live.trainerId) or S.trainerId)
+        if S.enemyB then cast(S.enemyB,S.enemyBPos or ar.right,4,(live and live.trainerIdB) or S.trainerIdB) end
       end
       for _,v in ipairs(S.bystanders or {}) do
         restoreOthers[#restoreOthers+1]=temporaryActor(v.actor,v.pos,v.actor.facing,nil)
@@ -610,6 +627,10 @@ return function(mod, charactersReady)
     mod.events:on('battle.started',function(e)
       if S and e and (e.double==true)~=S.double then clear() end
       local st=B.getState()
+      if S and st and not S.wild and not S.hasDrawn and (not S.enemy or not S.trainerId) and st.trainerId then
+        local ok,updated=pcall(plan,false,st.double==true,st.trainerId,st.trainerIdB)
+        if ok and updated and (updated.enemy or updated.stage) then clear();S=updated end
+      end
       if S and st and st.double and not S.wild and not S.hasDrawn and st.trainerIdB and not S.enemyB then
         local ok,updated=pcall(plan,false,true,st.trainerId or S.trainerId,st.trainerIdB)
         if ok and updated and updated.enemyB then clear();S=updated end

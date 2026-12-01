@@ -1,6 +1,18 @@
 -- The packed stage library is independent of native map collision and game state.
 return function(mod)
  local index=assert((loadstring or load)(assert(mod:read('battle/stages/index.lua'))))()
+ -- Compact only the larger standalone arenas. Models and native battle state
+ -- retain their original scale; stage coordinates are transformed once at load.
+ local stageScales={}
+ for name,d in pairs(index) do
+  local scale=d.radius>=192 and .70 or 1
+  stageScales[name]=scale
+  if scale~=1 then
+   d.radius=d.radius*scale;d.terrain=d.terrain*scale
+   for _,p in pairs(d.markers) do for i=1,3 do p[i]=p[i]*scale end end
+   for _,p in ipairs(d.shore or {}) do p[1]=p[1]*scale;p[2]=p[2]*scale end
+  end
+ end
  local S={index=index};local cache,images={},{}
  local lg=love.graphics
  local format={{'VertexPosition','float',3},{'VertexTexCoord','float',2},{'BillOffset','float',2},{'VertexColor','byte',4}}
@@ -13,12 +25,12 @@ return function(mod)
  end
  function S.load(name)
   if cache[name] then return cache[name] end
-  local d=assert(index[name]);local batches={}
+  local d=assert(index[name]);local batches={};local scale=stageScales[name]
   for _,b in ipairs(d.batches) do
    local raw=assert(mod:read('battle/stages/'..b.file))
    local nv,ni,k=love.data.unpack('<I4I4',raw);assert(#raw==8+20*nv+2*ni and ni%3==0)
    local rows,idx={},{};local c=b.color
-   for i=1,nv do local x,y,z,u,v;x,y,z,u,v,k=love.data.unpack('<fffff',raw,k);rows[i]={x,y,z,u,v,0,0,c[1],c[2],c[3],c[4]} end
+   for i=1,nv do local x,y,z,u,v;x,y,z,u,v,k=love.data.unpack('<fffff',raw,k);rows[i]={x*scale,y*scale,z*scale,u,v,0,0,c[1],c[2],c[3],c[4]} end
    for i=1,ni do local v;v,k=love.data.unpack('<I2',raw,k);idx[i]=v+1;assert(idx[i]<=nv) end
    local mesh=lg.newMesh(format,rows,'triangles','static');mesh:setVertexMap(idx)
    batches[#batches+1]={mesh=mesh,tex=image(b.tex),water=b.water,cut=b.cut}

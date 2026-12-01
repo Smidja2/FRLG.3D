@@ -65,6 +65,9 @@ return function(mod)
     local daynight = mod.options:get("daynight") or "game"
     if daynight == "off" then daynight = "noon" end -- legacy selection
     local mobileDevice = Mobile.isMobile(liveGame)
+    -- Mobile GPU post-process clipping: enforce OFF even for existing saves.
+    -- Preserve the selected desktop strength; do not write back to options.
+    if mobileDevice then dither = 0 end
     Bridge.configure({
       heightScale = 1,
       resolution = "auto",
@@ -349,6 +352,7 @@ return function(mod)
   end
   mod.exports.groundAt = Bridge.flyGroundAt
   mod.exports.setBattleView = Bridge.setBattleView
+  mod.exports.battleTrainerCast = Bridge.battleTrainerCast
   mod.exports.renderBattleStage = Bridge.renderBattleStage
   mod.exports.stageReady = Bridge.stageReady
   mod.exports.battleGym = Bridge.battleGym

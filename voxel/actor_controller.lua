@@ -66,7 +66,7 @@ local function axisMove(p,axis,delta,canEnter,radius)
 end
 
 -- onCell(cx,cy,dir) may start a warp/script; return true to abort movement.
-function Controller.move(p,dx,dy,canEnter,onCell,radius)
+function Controller.move(p,dx,dy,canEnter,onCell,radius,splitArrival)
   radius=radius or Controller.RADIUS
   local speed=sqrt(dx*dx+dy*dy)
   local steps=math.max(1,ceil(speed/0.45))
@@ -74,6 +74,11 @@ function Controller.move(p,dx,dy,canEnter,onCell,radius)
   local hitX,hitY
   for i=1,steps do
     hitX=axisMove(p,"x",dx/steps,canEnter,radius) or hitX
+    -- Surf diagonals must visit each cardinally crossed water cell, so
+    -- encounters and native step events are never skipped at a corner.
+    if splitArrival and onCell and onCell(floor(p.x/16),floor(p.y/16)) then
+      return p.x-ox,p.y-oy,hitX,hitY,true
+    end
     hitY=axisMove(p,"y",dy/steps,canEnter,radius) or hitY
     if onCell and onCell(floor(p.x/16),floor(p.y/16)) then
       return p.x-ox,p.y-oy,hitX,hitY,true

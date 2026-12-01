@@ -76,6 +76,28 @@ local services={
  {"ONEISLAND_CENTER",19,11,"service",-1,-1,asset="oneisland_center",anchors={{0,0,672},{5,0,646},{9,0,645},{11,0,663},{18,0,678},{1,1,652},{3,1,682},{6,1,655},{8,1,685},{10,1,670},{12,1,840},{16,1,842},{0,2,688},{2,2,689}}},
 }
 local matched=setmetatable({}, {__mode="k"})
+-- ROM-verified shared Sevii service rooms. The full metatile fingerprint protects against wrong building assignments.
+local seviiService={
+ ["31:2"]={11,9,2004122638,"pokemart"},
+ ["31:3"]={15,10,321354591,"pokemoncenter_1f"},
+ ["31:4"]={15,10,51618934,"pokemoncenter_2f"},
+ ["32:0"]={19,11,249106080,"oneisland_center"},
+ ["32:1"]={15,10,51618934,"pokemoncenter_2f"},
+ ["33:2"]={15,10,321354591,"pokemoncenter_1f"},
+ ["33:3"]={15,10,51618934,"pokemoncenter_2f"},
+ ["34:1"]={15,10,321354591,"pokemoncenter_1f"},
+ ["34:2"]={15,10,51618934,"pokemoncenter_2f"},
+ ["34:3"]={11,9,2004122638,"pokemart"},
+ ["35:1"]={15,10,321354591,"pokemoncenter_1f"},
+ ["35:2"]={15,10,51618934,"pokemoncenter_2f"},
+ ["35:7"]={11,9,2004122638,"pokemart"},
+ ["36:0"]={15,10,321354591,"pokemoncenter_1f"},
+ ["36:1"]={15,10,51618934,"pokemoncenter_2f"},
+ ["37:0"]={15,10,321354591,"pokemoncenter_1f"},
+ ["37:1"]={15,10,51618934,"pokemoncenter_2f"},
+ ["37:4"]={11,9,2004122638,"pokemart"},
+}
+local seviiChecked=setmetatable({}, {__mode="k"})
 local function norm(v) return tostring(v or ''):upper():gsub('[^A-Z0-9]',''):gsub('^MAP',''):gsub('^LAYOUT',''):gsub('^FRLG',''):gsub('^FIRERED',''):gsub('^LEAFGREEN',''):gsub('^FR',''):gsub('^LG',''):gsub('LAYOUT$','') end
 function G.match(def,id)
  local l=def and def.midLayout
@@ -96,6 +118,17 @@ function G.match(def,id)
   end end end
  end
  local cached=matched[l];if cached then return cached end
+ local sb,sn=tostring(id):match('^(%d+)[:/,](%d+)$')
+ local verified=sb and seviiService[sb..':'..sn]
+ if verified and l.midAt and w==verified[1] and h==verified[2] then
+  local cache=seviiChecked[l];local key=sb..':'..sn
+  if not cache or cache.key~=key then
+   local hash=17
+   for y=0,h-1 do for x=0,w-1 do hash=(hash*131+l:midAt(x,y)+1)%2147483647 end end
+   cache={key=key,ok=hash==verified[3]};seviiChecked[l]=cache
+  end
+  if cache.ok then for _,s in ipairs(services) do if s.asset==verified[4] then matched[l]=s;return s end end end
+ end
  for _,s in ipairs(services) do
   if w==s[2] and h==s[3] and l.midAt then
    local count=0;for _,q in ipairs(s.anchors) do if l:midAt(q[1],q[2])==q[3] then count=count+1 end end

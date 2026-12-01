@@ -13,6 +13,7 @@ local Offshore = use('offshore')
 local Scenery = use('world_scenery')
 local ScenicTrees = use('scenic_trees')
 local ScenicProxy = use('scenic_proxy')
+local ScenicCoast = use('scenic_coast_skirts')
 local SeaFloor = use('sea_floor')
 local Landmarks = use('landmarks')
 local Ponds = use('ponds')
@@ -22,11 +23,20 @@ local CyclingRails = use('cycling_rails')
 local OakLab = use('oak_lab')
 local Gym = use('gym_interior')
 local Cave = use('cave_interior')
+local Ember = use('ember_exterior')
+local Islands = use('island_exterior')
 local Harbor = use('harbor_refinement')
 local LeagueStructures = use('league_structures')
 local W = { maps = {}, jobs = {}, links = {}, tiles = {} }
 local function size(d) local l=d and d.midLayout; return l and (l.trueWidth or l.width),l and (l.trueHeight or l.height) end
-local function key(id,scale) return tostring(id)..'@'..tostring(scale) end
+local variants={}
+local function key(id,scale) return tostring(id)..(variants[tostring(id)] or '')..'@'..tostring(scale) end
+function W.selectVariant(p)
+  local w,h=size(p.def)
+  if w~=30 or h~=7 then return end
+  local c=Cave.match(p.def,p.mapId)
+  if c and c.tunnelVariant then variants[tostring(p.mapId)]=':'..c.asset end
+end
 local function clock() return love.timer.getTime() end
 local function tile(p,c)
   if not c or not c.pair or c.mid==nil then return nil end
@@ -42,6 +52,16 @@ local function tile(p,c)
     d:setPixel(x,y,r,g,b,1)
   end end
   W.tiles[k]=d; return d
+end
+local function appendScenicSkirt(v,i,ax,ay,bx,by,az,bz,sea)
+  if math.max(az,bz)<=sea+0.1 then return end
+  local base=#v
+  local low=sea-1
+  for _,q in ipairs({{ax,ay,az},{bx,by,bz},{bx,by,math.min(bz,low)},{ax,ay,math.min(az,low)}}) do
+    v[#v+1]={q[1],q[2],q[3],.5,.5,0,0,.82,.82,.82,.05}
+  end
+  -- Double-sided faces: keep the coastal silhouette from either direction.
+  for _,j in ipairs({1,2,3,1,3,4,3,2,1,4,3,1}) do i[#i+1]=base+j end
 end
 local function build(p,scale,tick)
   local w,h=size(p.def)
@@ -158,6 +178,19 @@ local function build(p,scale,tick)
     {heightScale=scale,tick=tick,lumps=false,reliefBlock=4,reliefStep=4,
      terrain='art',terraces=true,region=Region.at,rocks='art',rockDepth='deep',rock=true,
      roofs=false,falls=false,indoor=false,foliageReplacement=true,seamHeight=seamHeight,seamCorner=seamCorner})
+  local island=own.family=='frlg' and Islands.match(own.layout)
+  if island then
+    local result=Islands.build(island,g,own,p,scale,Scene,HF,tick,data)
+    data:release();return result
+  end
+  local emberBatches,emberNv,emberNt
+  if own.family=='frlg' and Ember.matches(own.layout) then
+    local sample
+    emberBatches,emberNv,emberNt,sample=Ember.mesh(p.mapId,tick,Scene.FORMAT)
+    if emberBatches then
+      name='MtEmber_Exterior';Ember.apply(g,own,sample,tick)
+    end
+  end
   local seaData=Ground.readData(name,w*16,h*16,'SeaMasks')
   if name=='SSAnne_Exterior' then
     -- Flat pier at the original native warp elevation. Surf/collision untouched.
@@ -208,6 +241,7 @@ local function build(p,scale,tick)
   end
   local flatSea={}
   local localSea=SeaFloor.levelFor(name,HF.WATER)
+  if name=='Route25' then g.capeCoast=true end
   if seaData and (own.family=='frlg' or p.family=='frlg') then
     flatSea=SeaFloor.apply(g,name,w,h,deckCells,localSea,tick,own.cell)
   end
@@ -363,6 +397,7 @@ local function build(p,scale,tick)
       local c=own.cell(x,y)
       if c and not c.border and c.mid==o[3] and not metalAt[y*w+x] then
         local wx,wy=x*16+8,y*16+8
+        if name=='Route25' and y==13 and x>=41 and x<=61 then wy=y*16+1 end
         local zz=HF.surfaceAt(g,wx,wy)
         if zz~=nil then
           g.foliageInstances[#g.foliageInstances+1]={type='fence',fenceKey=o[4],owner=tostring(p.mapId),x=wx,y=wy,z=zz,corners=g.surface[y*g.cols+x+1]}
@@ -411,11 +446,12 @@ local function build(p,scale,tick)
   end
   local pieces,nv,ni={},0,0
   local step=16*HF.PER
+  if emberBatches then nv,ni=emberNv,emberNt*3 else
   for y=0,g.vrows-1,step do for x=0,g.vcols-1,step do
     local v,i,n,m=Mesher.build(g,HF.VOXEL,tick,{x,y,x+step,y+step})
     pieces[#pieces+1]=Scene.makePiece(v,i,n,m,tick,x*HF.VOXEL,y*HF.VOXEL,math.min(x+step,g.vcols)*HF.VOXEL,math.min(y+step,g.vrows)*HF.VOXEL)
     nv,ni=nv+n,ni+m; tick()
-  end end
+  end end end
   local art=Ground.readData(name,w*16,h*16)
   -- When a custom atlas still contains the original boulder, suppress it
   -- only after the replacement has been validated. Native collision stays.
@@ -489,11 +525,14 @@ local function build(p,scale,tick)
     end
   end
   Grass.matchGround(g,data,tick)
+  if emberBatches then Ember.tintGrass(g,tick) end
   local tex=love.graphics.newImage(data); tex:setFilter('nearest','nearest'); data:release()
   local scenery, scenerySea, offshore, scenicFoliage, scenicProxies
-  if pos and (own.family=='frlg' or p.family=='frlg') then
+  if emberBatches then
+    scenery,scenerySea=Ember.overlook(Scene,tick)
+  elseif pos and (own.family=='frlg' or p.family=='frlg') then
     local lv,li,sv,si={},{},{},{}
-    local reach=192
+    local reach=256
     for index,r in ipairs(Scenery) do
       if index%128==0 then tick() end
       if r[1]+r[3]>=pos.x-reach and r[1]<=pos.x+w+reach and r[2]+r[4]>=pos.y-reach and r[2]<=pos.y+h+reach then
@@ -509,6 +548,12 @@ local function build(p,scale,tick)
           vv[#vv+1]={q[1],q[2],q[3],.5,.5,0,0,sea and 1 or .486*shade,sea and 1 or .698*shade,sea and 1 or .31*shade,1}
         end
         for _,j in ipairs({1,2,3,1,3,4}) do ii[#ii+1]=base+j end
+      end
+    end
+    for index,r in ipairs(ScenicCoast.world) do
+      if index%128==0 then tick() end
+      if math.max(r[1],r[3])>=pos.x-reach and math.min(r[1],r[3])<=pos.x+w+reach and math.max(r[2],r[4])>=pos.y-reach and math.min(r[2],r[4])<=pos.y+h+reach then
+        appendScenicSkirt(lv,li,(r[1]-pos.x)*16,(r[2]-pos.y)*16,(r[3]-pos.x)*16,(r[4]-pos.y)*16,r[5],r[6],r[7])
       end
     end
     scenery=Scene.makePiece(lv,li,#lv,#li,tick,-reach*16,-reach*16,(w+reach)*16,(h+reach)*16)
@@ -527,24 +572,26 @@ local function build(p,scale,tick)
       local dx,dy=q.x-pos.x,q.y-pos.y
       if label~=name and dx+q.w>=-reach and dy+q.h>=-reach and dx<=w+reach and dy<=h+reach then
         local landV,landI,seaV,seaI={},{},{},{}
+        local function landElev(a,c)
+          local sum,n=0,0
+          for oy=-1,0 do for ox=-1,0 do
+            local z=Region.namedHeight(label,math.max(0,math.min(q.w-1,a+ox)),math.max(0,math.min(q.h-1,c+oy)))
+            if type(z)=='number' then sum,n=sum+z,n+1 end
+          end end
+          return (n>0 and sum/n or 0)-0.3
+        end
         for _,r in ipairs(ScenicProxy[label] or {}) do
           local x,y,tw,th,water=r[1],r[2],r[3],r[4],r[5]==1
           local vv,ii=water and seaV or landV,water and seaI or landI
           local b=#vv
-          local function elev(a,c)
-            if water then return SeaFloor.levelFor(label,HF.WATER) end
-            -- Match shared vertices on the coarse proxy; no collision or native art edits.
-            local sum,n=0,0
-            for oy=-1,0 do for ox=-1,0 do
-              local z=Region.namedHeight(label,math.max(0,math.min(q.w-1,a+ox)),math.max(0,math.min(q.h-1,c+oy)))
-              if type(z)=='number' then sum,n=sum+z,n+1 end
-            end end
-            return (n>0 and sum/n or 0)-0.3
-          end
+
           for _,v in ipairs({{x,y},{x+tw,y},{x+tw,y+th},{x,y+th}}) do
-            vv[#vv+1]={(dx+v[1])*16,(dy+v[2])*16,elev(v[1],v[2]),.5,.5,0,0,water and 1 or r[6]/255,water and 1 or r[7]/255,water and 1 or r[8]/255,1}
+            vv[#vv+1]={(dx+v[1])*16,(dy+v[2])*16,(water and SeaFloor.levelFor(label,HF.WATER) or landElev(v[1],v[2])),.5,.5,0,0,water and 1 or r[6]/255,water and 1 or r[7]/255,water and 1 or r[8]/255,1}
           end
           for _,j in ipairs({1,2,3,1,3,4}) do ii[#ii+1]=b+j end
+        end
+        for _,r in ipairs(ScenicCoast.maps[label] or {}) do
+          appendScenicSkirt(landV,landI,(dx+r[1])*16,(dy+r[2])*16,(dx+r[3])*16,(dy+r[4])*16,landElev(r[1],r[2]),landElev(r[3],r[4]),r[5])
         end
         local a,b,c,d=dx*16,dy*16,(dx+q.w)*16,(dy+q.h)*16
         scenicProxies[#scenicProxies+1]={name=label,rect={a,b,c,d},land=Scene.makePiece(landV,landI,#landV,#landI,tick,a,b,c,d),sea=Scene.makePiece(seaV,seaI,#seaV,#seaI,tick,a,b,c,d)}
@@ -570,6 +617,7 @@ local function build(p,scale,tick)
     offshore=Scene.makePiece(vs,is,#vs,#is,tick,-768,-768,w*16+768,h*16+768)
   end
   local foliage=Scene.buildFoliage(g.foliageInstances,tick)
+  if emberBatches then for _,b in ipairs(foliage) do emberBatches[#emberBatches+1]=b end;foliage=emberBatches end
   Harbor.append(foliage,Scene.FORMAT,name,own.cell,g,p.mapId,HF.surfaceAt,tick)
   if own.family=="frlg" or p.family=="frlg" then LeagueStructures.append(foliage,Scene.FORMAT,name,own.cell,g,p.mapId,HF.surfaceAt,tick) end
   if name=='Route17' and g.coastalCoverage and CyclingRails.matches(w,h,own.cell) then
@@ -609,6 +657,7 @@ function W.cachedByName(name,scale)
   for k,e in pairs(W.maps) do if e.mapName==name and k:sub(-#tostring(scale)-1)=='@'..tostring(scale) then return e end end
 end
 function W.request(p,scale,refresh)
+  W.selectVariant(p)
   local k=key(p.mapId,scale)
   if (W.maps[k] and not refresh) or W.jobs[k] then return true end
   local w,h=size(p.def); if not w or not h or w<1 or h<1 then return end
@@ -695,6 +744,8 @@ function W.release()
   for _,e in pairs(W.maps) do Scene.releasePieces(e.pieces); if e.offshore then Scene.releasePieces({e.offshore}) end; if e.scenery then Scene.releasePieces({e.scenery}) end; if e.scenerySea then Scene.releasePieces({e.scenerySea}) end; if e.seaMaterial then e.seaMaterial:release() end; Scene.releaseFoliageBatches(e.scenicFoliage); for _,q in ipairs(e.scenicProxies or {}) do Scene.releasePieces({q.land,q.sea}) end; Scene.releaseFoliageBatches(e.foliage); e.texture:release() end
   for _,t in pairs(W.tiles) do t:release() end
   Cave.releaseTextures()
+  Ember.releaseTextures()
+  Islands.releaseTextures()
   W.maps,W.jobs,W.links,W.tiles={},{},{},{}
 end
 return W

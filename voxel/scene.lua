@@ -288,6 +288,7 @@ vec4 effect(vec4 color, Image unused, vec2 tc, vec2 sc) {
     float pm = 1.0-step(0.75, Texel(uSeaMask, uv).a);
     if (abs(color.a-0.16)<0.008) { if (pm<0.5) discard; pond=1.0; water=0.0; }
     if (abs(color.a-0.18)<0.008) { if (pm>0.5) discard; water=0.0; }
+    if (abs(color.a-0.20)<0.008) { if (pm<0.5) discard; pond=2.0; water=0.0; }
   }
   float soilWall = uTerrain * (step(0.04, color.a) - step(0.06, color.a));
   float coastWall = uTerrain * (step(0.063, color.a) - step(0.087, color.a));
@@ -637,6 +638,9 @@ vec4 effect(vec4 color, Image unused, vec2 tc, vec2 sc) {
     float ripple=0.5+0.5*a*b;
     float shine=pow(max(0.0,a*b),10.0);
     vec3 calm=mix(vec3(0.055,0.30,0.32),vec3(0.18,0.46,0.42),0.30+0.55*ripple)*uTint;
+    if (pond>1.5) {
+      calm=mix(vec3(0.08,0.36,0.55),vec3(0.23,0.59,0.70),0.30+0.45*ripple)*uTint;
+    }
     lit=mix(calm,uSeaSkyBottom,0.09+0.12*shine)+shine*vec3(0.11,0.17,0.14)*uTint;
   }
   // reflections on water: the mirrored scene at this very pixel, swayed
@@ -1300,7 +1304,7 @@ function Scene.appendBuildings(batches,name,grid,owner,surface,tick)
       local x,y,z=signed(data,k)/16,signed(data,k+2)/16,signed(data,k+4)/32
       local u,vv=signed(data,k+6)/4096,signed(data,k+8)/4096
       local id=word(data,k+10)
-      v[i]={x+shiftX,y+shiftY,z+ground(id),u,vv,0,0,1,1,1,1};ids[i]=objectIds[i] or id;k=k+12
+      v[i]={x+shiftX+(p[7] or 0),y+shiftY+(p[8] or 0),z+ground(p[9] or id),u,vv,0,0,1,1,1,1};ids[i]=p[9] and (20000+p[9]) or objectIds[i] or id;k=k+12
       if tick and i%512==0 then tick() end
     end
     for i=1,ni do idx[i]=word(data,k);k=k+2 end
@@ -2020,18 +2024,38 @@ local function drawConnected(p)
       love.graphics.draw(e.offshore.mesh)
     end
     for _,q in ipairs(e.scenicProxies or {}) do
+      local r=q.rect
       local present=false
-      for _,n in ipairs(p.connected or {}) do
-        local r=n.rect
-        if n.entry.mapName==q.name or (r and r[1]<q.rect[3] and r[3]>q.rect[1] and r[2]<q.rect[4] and r[4]>q.rect[2]) then present=true;break end
+      local masks={}
+      local function cover(a)
+        if not a then return end
+        if a[1]<=r[1] and a[2]<=r[2] and a[3]>=r[3] and a[4]>=r[4] then
+          present=true
+        elseif a[1]<r[3] and a[3]>r[1] and a[2]<r[4] and a[4]>r[2] and #masks<8 then
+          masks[#masks+1]=a
+        end
       end
-      local c=p.cull; local r=q.rect
-      if not present and (not c or (r[1]<=c[3]+128 and r[3]>=c[1]-128 and r[2]<=c[4]+128 and r[4]>=c[2]-128)) then
+      cover({0,0,e.grid.cols*16,e.grid.rows*16})
+      for _,n in ipairs(p.connected or {}) do
+        if n.entry.mapName==q.name then present=true;break end
+        -- Partial overlap clips only the covered portion, not the whole proxy.
+        cover(n.rect)
+      end
+      -- The 560px detail cull rectangle is much shorter than the 3000px
+      -- third-person frustum. Keep cheap distant bodies resident and let
+      -- GPU clipping handle direction changes, even with distance fog off.
+      if not present then
         send("uShift",{0,0});send("uSeaWorldOrigin",e.seaOrigin or {0,0})
         send("uTex",white());send("uOrigin",{0,0});send("uSize",{1,1});send("uEdge",0)
-        send("uMapMaskCount",0);send("uMapClipOn",0);send("uLit",0)
+        local count=#masks
+        if count>0 then
+          for j=count+1,8 do masks[j]={0,0,0,0} end
+          send("uMapMasks",unpack(masks))
+        end
+        send("uMapMaskCount",count);send("uMapClipOn",0);send("uLit",0)
         if q.land.mesh then send("uSeaMaskMode",2);love.graphics.draw(q.land.mesh) end
         if q.sea.mesh then send("uSeaMaskMode",3);love.graphics.draw(q.sea.mesh) end
+        send("uMapMaskCount",0)
       end
     end
     if p.overlook then

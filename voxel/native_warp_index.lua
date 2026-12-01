@@ -279,6 +279,10 @@ function M.at(L,id,x,y)
  if not L or not L.midAt then return false end
  local w,h=L.trueWidth or L.width,L.trueHeight or L.height
  if not w or not h or x<0 or y<0 or x>=w or y>=h then return false end
+ if w==30 and h==7 then
+  if L:midAt(1,0)==665 and L:midAt(18,0)==657 and L:midAt(25,5)==657 and L:midAt(3,4)==647 then return x==3 and y==4 end
+  if L:midAt(1,0)==708 and L:midAt(18,0)==665 and L:midAt(25,5)==647 and L:midAt(3,4)==647 then return (x==3 and y==4) or (x==25 and y==5) end
+ end
  local key=tostring(id);local entry=cache[L]
  if not entry or entry.id~=key then
   local hash=17

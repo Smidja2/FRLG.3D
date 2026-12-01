@@ -10,6 +10,7 @@ return function(use)
   local OutdoorWarps=use("outdoor_warps")
   local Gates=use("gate_warps")
   local NativeWarpIndex=use("native_warp_index")
+  local Sevii=use("sevii_region")
   local Signs=use("signposts")
   local Interaction=use("native_interaction_index")
   local Landmarks=use("landmarks")
@@ -285,6 +286,19 @@ return function(use)
     for d,score in pairs(candidates) do if score>best then best=score;dir=d end end
     P.facing,P.moveDir=dir,dir
   end
+  -- Continuous movement is safe only on ordinary water. Keep native
+  -- Player.tryMove in charge of dismount, connections, currents and warps.
+  -- C.isWater(cx,cy) is verified against the bundled 0.4.8 Android engine.
+  local function ordinarySurfTile(x,y)
+    if not (C.inBounds and C.isWater and C.behavior and C.inBounds(x,y) and C.isWater(x,y)) then return false end
+    local b=C.behavior(x,y)
+    if b==nil then return false end
+    if C.isWarpMetatileBehavior and C.isWarpMetatileBehavior(b) then return false end
+    if C._warps and C._warps[y*1024+x] then return false end
+    local forced=get("forced_movement")
+    if not (forced and forced.isForcedMovementTile) then return false end
+    return not forced.isForcedMovementTile(b)
+  end
   local function tick(game,input)
     Walk.ticks=Walk.ticks+1
     if not enabled() then
@@ -308,13 +322,10 @@ return function(use)
     local session=RT and RT.getSession and RT.getSession()
     local mapId=(session and session.map) or C._mapId
     if mapId~=lastMap then lastMap=mapId;drop(false) end
-    -- Surface Surf uses native steps for BOTH water movement and landing.
-    -- Do not infer land from C.isWater: that helper's calling convention
-    -- differs across host versions. Do not synthesize a finishStep across
-    -- shorelines or clear the surf flag ourselves. Player.tryMove owns
-    -- surf dismount, collision, animation, field effects and session state.
-    -- Camera-relative direction input is retained; native Surf is cardinal.
-    if P.surfing and not P.underwater then
+    -- Only exceptional water tiles fall back to native cardinal movement.
+    -- Ordinary water uses the same continuous camera-relative controller as land.
+    local freeSurf=P.surfing and not P.underwater and ordinarySurfTile(P.cellX,P.cellY)
+    if P.surfing and not P.underwater and not freeSurf then
       if pos then drop(true) end
       Walk.active=false
       Walk.reason="NATIVE SURF STEPS"
@@ -346,7 +357,7 @@ return function(use)
     if not pos or math.abs(P.px-(lastX or P.px))>0.04
        or math.abs(P.py-(lastY or P.py))>0.04 then adopt() end
     Walk.active=true
-    Walk.reason="ACTIVE"
+    Walk.reason=freeSurf and "FREE SURF" or "ACTIVE"
     -- The original tile walker is NEVER called while active. Only its
     -- animation/elevation tick is preserved.
     P.tick(game)
@@ -381,7 +392,7 @@ return function(use)
     -- Bike remains under the independent camera-relative controller;
     -- native scripts, dismounts and warps still use the normal busy() gate.
     if P.biking then speed=2.2 end
-    if P.surfing or P.underwater then speed=1 end
+    if P.surfing or P.underwater then speed=freeSurf and 2 or 1 end
     -- FireRed's indoor EXIT MAT is not an ordinary step warp. Its native
     -- Player.tryMove("down") checks Collision.isExitWarp at the CURRENT cell
     -- *before* crossing into the next tile. Our fractional actor's arrival()
@@ -411,8 +422,10 @@ return function(use)
     local customWarpZone=(bridgeRef.customInteriorNow and bridgeRef.customInteriorNow())
       or (def and bridgeRef.caveSpec and bridgeRef.caveSpec(def,map.current))
     local shipWarpZone=name=="VermilionCity" or name=="SSAnne_Exterior"
+    local seviiWarpZone=L and Sevii.nameForLayout(L)~=nil
+    local nativeWarpZone=customWarpZone or shipWarpZone or seviiWarpZone
     local function nativeWarpAt(tx,ty)
-      if not (customWarpZone or shipWarpZone) or not L then return false end
+      if not nativeWarpZone or not L then return false end
       if shipWarpZone and not customWarpZone then
         if name=="VermilionCity" then return ty==34 and tx>=22 and tx<=24 and L:midAt(tx,ty)==747+tx-22 end
         local mid=({[5*1024+31]=774,[5*1024+32]=767,[5*1024+33]=775,[14*1024+32]=737,[15*1024+33]=800})[ty*1024+tx]
@@ -472,10 +485,10 @@ return function(use)
     -- regular stairs, doors and teleporters may fire when moving ONTO one.
     -- On either side, let the native player perform the real cardinal step.
     -- Camera yaw still determines the requested world direction.
-    if customWarpZone or shipWarpZone then
+    if nativeWarpZone then
       local function nativeWarpStep(d)
         special(game,d)
-        Walk.reason="NATIVE INTERIOR WARP"
+        Walk.reason=seviiWarpZone and "NATIVE SEVII WARP" or "NATIVE INTERIOR WARP"
         Walk.dx,Walk.dy=0,0
       end
       if nativeWarpAt(cx,cy) then
@@ -553,6 +566,10 @@ return function(use)
     end
     local function enter(cx,cy,fx,fy,dir)
       if cx==fx and cy==fy then return true end
+      if freeSurf then
+        if not C.inBounds(cx,cy) then return false,"bounds" end
+        if not ordinarySurfTile(cx,cy) then return false,"surf_native" end
+      end
       return C.canEnter(game,cx,cy,{fromX=fx,fromY=fy,dir=dir,
         elevation=P.currentElevation,surfing=P.surfing or P.underwater})
     end
@@ -562,16 +579,18 @@ return function(use)
       local travel=direction(cx-P.cellX,cy-P.cellY)
       -- Defensive interception for a diagonal corner crossing. Never synthesize
       -- finishStep on a warp even if the early cardinal proximity check missed.
-      if (customWarpZone or shipWarpZone) and nativeWarpAt(cx,cy) then
+      if nativeWarpZone and nativeWarpAt(cx,cy) then
         special(game,travel)
         if pos then pos.x,pos.y=P.px+8,P.py+8 end
-        Walk.reason="NATIVE INTERIOR WARP"
+        Walk.reason=seviiWarpZone and "NATIVE SEVII WARP" or "NATIVE INTERIOR WARP"
         return true
       end
       P.facing,P.moveDir=(gateAt(cx,cy) and travel or faceDir),travel
-      return arrival(game,cx,cy)
+      local stopped=arrival(game,cx,cy)
+      if freeSurf and not stopped and (busy() or not P.surfing) then drop(false);return true end
+      return stopped
     end
-    local mx,my,hitX,hitY,interrupted=Controller.move(pos,dx*speed,dy*speed,enter,crossed)
+    local mx,my,hitX,hitY,interrupted=Controller.move(pos,dx*speed,dy*speed,enter,crossed,nil,freeSurf)
     Walk.dx,Walk.dy=mx,my
     Walk.wallContact=(hitX~=nil or hitY~=nil)
     if Walk.wallContact then
@@ -609,7 +628,19 @@ return function(use)
       local tx=P.cellX+(dir=="right" and 1 or dir=="left" and -1 or 0)
       local ty=P.cellY+(dir=="down" and 1 or dir=="up" and -1 or 0)
       local door=C.isDoorWarp and C.isDoorWarp(game,tx,ty)
-      if ledge or why=="bounds" or door then
+      if freeSurf and why=="surf_native" then
+        -- A radius probe can hit a neighbouring bank without the intended
+        -- centre tile being a bank. Do not snap in that case.
+        local water=C.isWater(tx,ty)
+        local canLand=not water and C.isSurfDismount and C.isSurfDismount(tx,ty,P.currentElevation)
+        local specialWater=water and not ordinarySurfTile(tx,ty)
+        local allowed=(canLand or specialWater) and C.canEnter(game,tx,ty,{fromX=P.cellX,fromY=P.cellY,dir=dir,elevation=P.currentElevation,surfing=true})
+        if allowed or door then
+          blockedSpecialTick=Walk.ticks
+          special(game,dir)
+          Walk.reason="NATIVE SURF TRANSITION"
+        end
+      elseif (ledge and not freeSurf) or why=="bounds" or door then
         blockedSpecialTick=Walk.ticks
         special(game,dir,why=="bounds" and not ledge and not door and connectedTarget(tx,ty)~=nil)
       end

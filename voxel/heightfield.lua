@@ -5054,6 +5054,7 @@ function HF.surfaceAt(grid,wx,wy,walkOnly)
   if cx<0 or cy<0 or cx>=grid.cols or cy>=grid.rows then return nil end
   local i=cy*grid.cols+cx+1
   if walkOnly and not grid.surfaceWalk[i] then return nil end
+  if grid.emberSample then local z=grid.emberSample(wx,wy);if z~=nil then return z end end
   local z=grid.surface[i]; if not z then return nil end
   local u,v=x-cx,y-cy
   if u>=v then return z[1]*(1-u)+z[2]*(u-v)+z[3]*v end
@@ -5062,6 +5063,7 @@ end
 
 function HF.floorAt(grid, wx, wy)
   if not grid then return 0 end
+  if grid.emberSample then local z=grid.emberSample(wx,wy);if z~=nil then return z end end
   if grid.paintedLab then return 0 end
   if grid.caveMesh or grid.customMesh then return HF.surfaceAt(grid,wx,wy) or 0 end
   -- Native Surf tiles use the same plane as the rendered local sea,

@@ -87,8 +87,71 @@ local function trainerId(eo,Engine)
     return id or nil
   end
 end
+-- Use the actual native encounter IDs, not the generic rival graphic or
+-- portrait. Route22 has ONE scriptless object used by both rival events;
+-- its coordinate triggers check VAR_MAP_SCENE_ROUTE22 (0x4054): 1 early, 3 late.
+local function mapKey(map)
+  return tostring(map or ''):upper():gsub('[^A-Z0-9]',''):gsub('^MAP',''):gsub('^FR',''):gsub('^LG',''):gsub('^SEVII','')
+end
+local function rivalById(tid)
+  tid=tonumber(tid)
+  if not tid then return nil end
+  if (tid>=435 and tid<=440) or (tid>=739 and tid<=741) then return 'blue_champion' end
+  if (tid>=326 and tid<=334) or (tid>=426 and tid<=434) then return 'blue' end
+end
+function M.rivalModel(tid,gfx,map,Engine)
+  local k=mapKey(map)
+  local known=rivalById(tid)
+  local championRoom=k:match('CHAMPIONSROOM$') or k:match('CHAMPIONROOM$')
+  -- The Champion room has a uniquely named rival actor. Protect against
+  -- a stale early encounter ID; never cast a non-rival trainer as Blue.
+  if championRoom and (known or gfx==72 or (not tid and gfx==nil)) then return 'blue_champion' end
+  if known then return known end
+  if gfx~=72 then return nil end
+  local space=Engine and Engine.get('src.core.game3.scripting.space')
+  local flags=Engine and Engine.get('src.core.game3.scripting.flags')
+  local vm=space and space.vm
+  local store=space and (space.store or (vm and vm.store))
+  local ctx=vm and vm.ctx
+  if store and flags then
+    if k=='ROUTE22' and flags.getVar then
+      local scene=tonumber(flags.getVar(store,ctx,0x4054)) or 0
+      if scene>=3 then return 'blue_champion' end
+      -- The early rival is always in his original outfit.
+      return 'blue'
+    end
+    if flags.getFlag then
+      if flags.getFlag(store,ctx,0x82C) then return 'blue_champion' end
+      for id=435,437 do
+        if flags.getFlag(store,ctx,0x500+id) then return 'blue_champion' end
+      end
+    end
+  end
+  return 'blue'
+end
 function M.reset() cache={};scriptCache=setmetatable({}, {__mode="k"}) end
+-- Battle-only identity for a separate stage with no native map actor.
+-- Paired portraits cannot safely be converted into a single guessed NPC.
+function M.battleModel(tid,Engine,index)
+  if not tid or not Engine then return nil end
+  local rival=rivalById(tid)
+  if rival and index[rival] then return rival end
+  local T=Engine.get('src.core.game3.scripting.trainers')
+  if not T or not T.get then return nil end
+  local ok,row=pcall(T.get,tid)
+  if not ok or type(row)~='table' then return nil end
+  local pic,cls=tonumber(row.pic),tonumber(row.class)
+  if pairPic[pic] or pairClass[cls] then return nil end
+  local key=byPic[pic] or byClass[cls]
+  return key and index[key] and key or nil
+end
 function M.resolve(eo,gfx,base,Engine,index)
+  -- Named rival's costume is driven by native story progress.
+  if gfx==72 and Engine then
+    local map=Engine.get('src.core.game3.map')
+    local key=M.rivalModel(nil,gfx,eo._npc3dMapId or (map and map.current),Engine)
+    if key and index[key] then return key end
+  end
   -- Never reinterpret avatar, named story NPC, props, or decorative Pokemon.
   if not gfx or gfx<16 or gfx>62 or not Engine then return base end
   local tid=trainerId(eo,Engine)

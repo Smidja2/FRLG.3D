@@ -341,7 +341,11 @@ function Region.at(info)
     rows = match(L)
     byLayout[L] = rows
   end
-  if not rows then return nil end
+  if not rows then
+    -- Sevii is a separate fallback; existing Kanto match and processing wins.
+    if not Region._sevii then Region._sevii = use("sevii_region") end
+    return Region._sevii.at(info)
+  end
   local r = rows[ly + 1]
   return r and r[lx + 1] or nil
 end

@@ -1,6 +1,27 @@
 -- Resolve the actual two map objects, not the two battle slots. FRLG pairs
 -- (Twins, Crush Kin, Couples, etc.) can share ONE native trainer record.
 local T={}
+-- FRLG native trainer IDs (0.4.8 cartridge constants). Each rival encounter
+-- has three parties, not three different map objects. Story actors can have
+-- no object script at all (Pokemon Tower 2F is a map-triggered battle).
+local story,groups={},{}
+local function add(ids,gfx,model)
+  local group=ids[1]
+  for _,id in ipairs(ids) do story[id]={gfx=gfx,model=model};groups[id]=group end
+end
+for _,first in ipairs({326,329,332,426,429,432}) do add({first,first+1,first+2},72,'blue') end
+add({435,436,437},72,'blue_champion')
+add({438,439,440},72,'blue_champion')
+add({739,740,741},72,'blue_champion')
+add({348,349,350},87,'giovanni')
+for _,v in ipairs({{410,735,77,'lorelei_compress_bottom_90_like_breathing'},{411,736,79,'bruno'},{412,737,75,'agatha_compress_bottom_90_like_breathing'},{413,738,74,'lance'}}) do add({v[1],v[2]},v[3],v[4]) end
+for _,v in ipairs({{414,80,'brock'},{415,81,'misty'},{416,82,'surge'},{417,83,'erika'},{418,84,'koga'},{419,86,'blaine'},{420,85,'sabrina'}}) do add({v[1]},v[2],v[3]) end
+function T.storyModel(id) local s=story[tonumber(id)];return s and s.model end
+local function gfx(e)
+  local d=e.def or {};local raw=tonumber(e.graphicsId or e.graphics_id or e.gfxId or e.gfx_id)
+  if raw and raw>=0 and raw<152 then return raw end
+  return tonumber(e.resolvedGraphicsId or e.resolvedGfxId or d.graphicsId or d.graphics)
+end
 local function num(v) local n=tonumber(v);return n and n>0 and n or nil end
 local function dist(a,b) return (a.px-b.px)^2+(a.py-b.py)^2 end
 local function key(e) return e and (e.scriptKey or (e.def and e.def.scriptKey)) end
@@ -13,17 +34,22 @@ function T.resolve(O,P,sight,space,rematch,opcodes,tidA,tidB,double)
   local byAny=rematch and rematch.byAny or {}
   local function same(a,b)
     a,b=num(a),num(b)
-    return a and b and (a==b or (byAny[a] and byAny[a]==byAny[b]))
+    return a and b and (a==b or (groups[a] and groups[a]==groups[b]) or (byAny[a] and byAny[a]==byAny[b]))
   end
-  local function usable(e) return e and e~=P and not e.foreignMap and type(e.px)=='number' and type(e.py)=='number' end
+  local function usable(e) return e and e~=P and not e.foreign and not e.foreignMap and type(e.px)=='number' and type(e.py)=='number' end
   local function active(e) return usable(e) and e.visible~=false and not e.hidden and not e.invisible end
-  local function direct(e) return sight and sight.getTrainerId and num(sight.getTrainerId(e)) end
+  local function direct(e)
+    if not sight or not sight.getTrainerId then return nil end
+    -- The native lookup caches its first ID on the input; never mutate the actor.
+    local copy={};for k,v in pairs(e) do copy[k]=v end
+    local ok,id=pcall(sight.getTrainerId,copy);return ok and num(id) or nil
+  end
   -- Some partner scripts call or jump to the shared encounter script. Limit
   -- the graph traversal to script control flow (never arbitrary text pointers).
   local function scripted(e,tid)
     if not tid then return false end
     local d=direct(e)
-    if d then return same(d,tid) end -- never override a different explicit ID
+    if d and same(d,tid) then return true end -- other branches may use a different party ID
     local seen={};local remaining=32
     local function walk(k,depth)
       if type(k)=='table' then k=k.listKey end
@@ -47,6 +73,8 @@ function T.resolve(O,P,sight,space,rematch,opcodes,tidA,tidB,double)
     local found,score
     local function consider(e)
       if not usable(e) or e==exclude or (visibleOnly and not active(e)) then return end
+      local spec=story[tid];local g=gfx(e)
+      if spec and g and g<152 and g~=spec.gfx then return end
       if not scripted(e,tid) then return end
       local d=dist(e,anchor)+(active(e) and 0 or 10000000)
       if preferSelected and e==selected then d=d-100000000 end
@@ -57,13 +85,28 @@ function T.resolve(O,P,sight,space,rematch,opcodes,tidA,tidB,double)
     return found
   end
   local a=tidA and best(tidA,nil,P,true,false) or nil
+  local function storyActor(tid,exclude)
+    local spec=story[tid];if not spec then return nil end
+    local candidates={};local seen={}
+    for _,lid in ipairs(O._order or {}) do
+      local e=O.find(lid)
+      if active(e) and e~=exclude and gfx(e)==spec.gfx and not seen[e] then
+        local d=direct(e)
+        if not d or same(d,tid) then candidates[#candidates+1]=e;seen[e]=true end
+      end
+    end
+    -- Only the unique live named actor, never a random nearby civilian.
+    if #candidates==1 then return candidates[1] end
+    if #candidates>1 then for _,e in ipairs(candidates) do if e==selected then return e end end end
+  end
+  if not a and tidA then a=storyActor(tidA) end
   if not a and usable(selected) then
-    if not tidA or (not direct(selected) and sight and sight.isTrainerType and sight.isTrainerType(selected)) then a=selected end
+    if not tidA or (not story[tidA] and not direct(selected) and sight and sight.isTrainerType and sight.isTrainerType(selected)) then a=selected end
   end
   local b
   if double then
     if tidB and not same(tidA,tidB) then
-      b=best(tidB,a,a or P,false,false)
+      b=best(tidB,a,a or P,false,false) or storyActor(tidB,a)
     elseif a then
       -- Shared-record double. Only recruit a real visible matching actor;
       -- never grab the nearest unrelated NPC or duplicate a solo trainer.

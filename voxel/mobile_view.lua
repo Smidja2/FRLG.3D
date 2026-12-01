@@ -48,8 +48,8 @@ end
 -- Called before beginWorldPass binds its world canvas. The engine
 -- setTarget() binds viewport.canvas even when frameActive is false, so
 -- detach and release that canvas as well as clearing its active flag.
-function M.openWorldViewport(enabled, viewport)
-  local m=M.windowMetrics(enabled,viewport)
+function M.openWorldViewport(enabled, viewport, metrics)
+  local m=metrics or M.windowMetrics(enabled,viewport)
   if not m or not viewport or type(viewport.active)~="function" or not viewport.active() then return false end
   -- Only touch the verified GameViewport API/storage shape (0.4.8).
   if type(viewport.full)~="table" or type(viewport.rect)~="table" or viewport.frameActive~=true then return false end
@@ -60,6 +60,33 @@ function M.openWorldViewport(enabled, viewport)
   viewport.canvas=nil
   if old and old.release then old:release() end
   return true
+end
+-- Scope the touch-skin viewport to the outdoor display only. The actual
+-- touch controls render after Display.present and see the original skin.
+-- A layout mod may already have requested a reduced GameViewport capture;
+-- detach it before the native frame is allocated, not at final presentation.
+function M.outdoorFrame(viewport,skin,m,present,game,...)
+  local g=love.graphics
+  local skinViewport=skin and skin.viewport
+  local args={...}
+  local n=select("#",...)
+  local ok,result
+  local function run()
+    if type(skinViewport)=="function" then skin.viewport=function() return nil end end
+    M.openWorldViewport(true,viewport,m)
+    -- Even if the engine has no active capture, keep its input rectangle
+    -- consistent with this frame's full-screen presentation.
+    if viewport and type(viewport.rect)=="table" then
+      viewport.rect={x=0,y=0,width=m.w,height=m.h}
+    end
+    g.setCanvas();g.origin();g.setScissor()
+    return present(game,m.w,m.h,unpack(args,1,n))
+  end
+  result={pcall(run)}
+  if type(skinViewport)=="function" then skin.viewport=skinViewport end
+  if not result[1] then error(result[2],0) end
+  table.remove(result,1)
+  return unpack(result)
 end
 function M.fullRects(r,m)
   if not m then return r end
@@ -88,11 +115,19 @@ end
 function M.presentWorld(draw,g,canvas,m,x,y,rot,sx,sy,...)
   local cw,ch=canvas:getDimensions()
   if cw<1 or ch<1 then return draw(canvas,x,y,rot,sx,sy,...) end
+  -- The destination can be the OS framebuffer or the native composite.
+  -- Read its logical dimensions, not the 3D render budget or source DPI.
+  local dw,dh=m.w,m.h
+  local target=g.getCanvas and g.getCanvas()
+  if m.normalizeOutdoor and target and target~=canvas and target.getDimensions then
+    dw,dh=target:getDimensions()
+  end
   g.push("all")
   g.origin()
   g.setScissor()
+  if m.normalizeOutdoor then g.setShader();g.setColor(1,1,1,1) end
   local flip=type(sy)=="number" and sy<0
-  local ok,err=pcall(draw,canvas,0,flip and m.h or 0,0,m.w/cw,(flip and -1 or 1)*m.h/ch)
+  local ok,err=pcall(draw,canvas,0,flip and dh or 0,0,dw/cw,(flip and -1 or 1)*dh/ch)
   g.pop()
   if not ok then error(err,0) end
 end
@@ -115,7 +150,7 @@ function M.presentFrame(renderer, orig, viewport, shaderFX, m, world, ...)
   local pw,ph=w,h
   if g.getPixelDimensions then pw,ph=g.getPixelDimensions() end
   if M.fullscreen(true,w,h) then
-    m={w=w,h=h,pw=pw,ph=ph,dx=pw/w,dy=ph/h}
+    m={w=w,h=h,pw=pw,ph=ph,dx=pw/w,dy=ph/h,normalizeOutdoor=m.normalizeOutdoor}
   end
   local dpi=math.max(.1, math.min(m.dx,m.dy))
   local old=mobileComposite

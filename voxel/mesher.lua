@@ -113,7 +113,29 @@ function Mesher.build(grid, VOXEL, tick, region)
         -- Separate visual sea plane from the sloped land surface on mixed tiles.
         -- The alpha values are material tags, not transparency.
         local pc=grid.pondCoverage and grid.pondCoverage[k]
-        if pc then
+        local cp=grid.capePond and grid.capePond[k]
+        if cp then
+          local function bank(px,py)
+            local u,v=(px-ax)/cell,(py-ay)/cell
+            local original
+            if u>=v then original=z[1]*(1-u)+z[2]*(u-v)+z[3]*v
+            else original=z[1]*(1-v)+z[3]*u+z[4]*(v-u) end
+            local dx=math.abs(px-cp.cx)-40
+            local dy=math.abs(py-cp.cy)-16
+            local d=math.sqrt(math.max(dx,0)^2+math.max(dy,0)^2)+math.min(math.max(dx,dy),0)-6
+            -- Preserve the native outer rectangle edges exactly; a curved bank
+            -- descends into a sealed basin under the calm water surface.
+            local blend=math.max(0,math.min(1,(2-d)/6))
+            blend=blend*blend*(3-2*blend)
+            return original*(1-blend)+(cp.z-2)*blend
+          end
+          for sy=0,14,2 do for sx=0,14,2 do
+            local lx,ly=ax+sx,ay+sy
+            local rx,ry=lx+2,ly+2
+            quad({lx,ly,bank(lx,ly)},{rx,ly,bank(rx,ly)},{rx,ry,bank(rx,ry)},{lx,ry,bank(lx,ry)},1,1)
+          end end
+          quad({ax,ay,cp.z},{bx,ay,cp.z},{bx,by,cp.z},{ax,by,cp.z},1,0.20)
+        elseif pc then
           local pz=grid.pondLevel[k]
           if pc==1 then quad({ax,ay,z[1]},{bx,ay,z[2]},{bx,by,z[3]},{ax,by,z[4]},1,0.18) end
           quad({ax,ay,pz},{bx,ay,pz},{bx,by,pz},{ax,by,pz},1,0.16)
@@ -141,7 +163,7 @@ function Mesher.build(grid, VOXEL, tick, region)
         end
         local function join(other)
           -- No terrain extrusion below a bridge or between two sea-bearing tiles.
-          return not decks[k] and not decks[other] and not (cv and coverage[other])
+          return not decks[k] and not decks[other] and not (cv and coverage[other]) and not (cp and grid.capePond[other]==cp)
         end
         local cuts=grid.coastCuts and grid.coastCuts[k]
         local r=at(x+1,y)
@@ -162,7 +184,7 @@ function Mesher.build(grid, VOXEL, tick, region)
             local xA,yA,xB,yB
             if side<=2 then xA,yA,xB,yB=e,l,e,h else xA,yA,xB,yB=l,e,h,e end
             local a,b=top(xA,yA),top(xB,yB)
-            local bottom=sea-3
+            local bottom=sea-(grid.capeCoast and 8 or 3)
             if math.max(a,b)>sea+0.02 then
               local flag=grid.coastMetal and 0.08 or 0.07
               quad({xA,yA,math.max(a,bottom)},{xB,yB,math.max(b,bottom)},{xB,yB,bottom},{xA,yA,bottom},1,flag)

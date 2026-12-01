@@ -434,6 +434,7 @@ local function actorConfig()
     playerModelScale=tonumber(option('player_model_scale','1.0')) or 1,
     npcModelScale=tonumber(option('npc_model_scale','1.0')) or 1,
     npcDrawDistance=(ex.isBattleStage and ex.isBattleStage()) and -1 or (dist=='off' and -1 or (tonumber(dist) or 12)),
+    battleTrainerCast=ex.battleTrainerCast and ex.battleTrainerCast() or nil,
     freeWalk=not (ex.isBattleStage and ex.isBattleStage()) and freeWalkStatus() or nil,playerGroundAt=ex.groundAt or ex.flyGroundAt,
     flyGroundAt=ex.flyGroundAt,paintedLab=not (ex.isBattleStage and ex.isBattleStage()) and ex.paintedLabNow and ex.paintedLabNow() or false}
 end

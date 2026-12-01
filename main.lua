@@ -13,7 +13,7 @@ return function(mod)
       choices = { { "GAME CLOCK", "game" }, { "DEVICE CLOCK", "device" }, { "ALWAYS DAY", "noon" }, { "ALWAYS NIGHT", "night" } } },
     { key = "fogRange", label = "DISTANCE FOG", type = "choice", default = "normal",
       choices = { { "OFF", "off" }, { "VERY NEAR", "verynear" }, { "NEAR", "near" }, { "NORMAL", "normal" }, { "FAR", "far" }, { "VERY FAR", "veryfar" }, { "EXTREME", "extreme" } } },
-    { key = "ditherLevel", label = "N64 DITHERING", type = "choice", default = "medium",
+    { key = "ditherLevel", label = "N64 DITHERING (DESKTOP)", type = "choice", default = "medium",
       choices = { { "OFF", "off" }, { "LIGHT", "light" }, { "MEDIUM", "medium" }, { "STRONG", "strong" } } },
     { key = "crt", label = "CRT EFFECT", type = "choice", default = "light",
       choices = { { "OFF", "off" }, { "LIGHT", "light" }, { "MEDIUM", "medium" }, { "STRONG", "strong" } } },
