@@ -1,7 +1,7 @@
 {
   "id": "voxel_world_gen3",
   "name": "FRLG 3D",
-  "version": "4.19.13-alpha",
+  "version": "4.19.14-alpha",
   "api": 2,
   "entry": "main.lua",
   "profile": "content",

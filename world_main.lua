@@ -158,10 +158,84 @@ return function(mod)
     mouseCaptured = false
     if love and love.mouse and love.mouse.setRelativeMode then pcall(love.mouse.setRelativeMode, false) end
   end
+  -- Right analog stick shares the existing mouse/touch orbit, not the
+  -- native movement direction. Poll SDL-mapped axes every input step so a
+  -- held stick keeps turning even when no new axis events are emitted.
+  local stickEvents = setmetatable({}, {__mode="k"})
+  local stickFocused = true
+  local function clearStick() stickEvents = setmetatable({}, {__mode="k"}) end
+  local function noteStick(joystick, axis, value)
+    if not stickFocused or not joystick or (axis ~= "rightx" and axis ~= "righty") then return end
+    local a=stickEvents[joystick] or {x=0,y=0}
+    local v=tonumber(value) or 0
+    a[axis=="rightx" and "x" or "y"]=math.max(-1,math.min(1,v))
+    stickEvents[joystick]=a
+  end
+  local function readStick()
+    local x,y,best=0,0,0
+    local polled={}
+    local function take(a,b)
+      a,b=tonumber(a) or 0,tonumber(b) or 0
+      local m=a*a+b*b
+      if m>best then x,y,best=a,b,m end
+    end
+    if love and love.joystick and love.joystick.getJoysticks then
+      local ok,pads=pcall(love.joystick.getJoysticks)
+      if ok and type(pads)=="table" then
+        for _,pad in ipairs(pads) do
+          if pad.getGamepadAxis then
+            local ox,ax=pcall(pad.getGamepadAxis,pad,"rightx")
+            local oy,ay=pcall(pad.getGamepadAxis,pad,"righty")
+            if ox and oy and type(ax)=="number" and type(ay)=="number" then
+              polled[pad]=true
+              take(ax,ay)
+            end
+          end
+        end
+      end
+    end
+    -- Fallback for platform builds exposing mapped events but not polling.
+    for pad,a in pairs(stickEvents) do
+      local connected=true
+      if pad.isConnected then local ok,v=pcall(pad.isConnected,pad); if ok then connected=v end end
+      if not connected then stickEvents[pad]=nil
+      elseif not polled[pad] then take(a.x,a.y) end
+    end
+    local magnitude=math.sqrt(x*x+y*y)
+    local deadzone=.20
+    if magnitude<=deadzone then return 0,0 end
+    local strength=(math.min(magnitude,1)-deadzone)/(1-deadzone)
+    return x/magnitude*strength,y/magnitude*strength
+  end
+  local function stepStick(game,dt)
+    if not stickFocused or (game and game.input and game.input.captureArmed) then return end
+    if not battleCamera and not cameraActive() then return end
+    local x,y=readStick()
+    if x==0 and y==0 then return end
+    dt=math.max(0,math.min(.05,tonumber(dt) or 1/60))
+    if battleCamera then
+      battleCamera.yaw=((battleCamera.yaw or 0)-x*150*dt)%360
+      battleCamera.pitch=math.max(14,math.min(80,(battleCamera.pitch or 37)+y*100*dt))
+    else
+      orbitYaw=(orbitYaw-x*150*dt)%360
+      orbitPitch=math.max(-25,math.min(60,orbitPitch+y*100*dt))
+      Bridge.setCameraOrbit(orbitYaw)
+      Bridge.setCameraPitch(orbitPitch)
+    end
+  end
   local function installMouseHooks()
     if mouseHooksInstalled or not love then return end
     mouseHooksInstalled = true
     local oldMove, oldPress, oldWheel, oldKey, oldFocus, oldRelease = love.mousemoved, love.mousepressed, love.wheelmoved, love.keypressed, love.focus, love.mousereleased
+    local oldAxis,oldRemoved=love.gamepadaxis,love.joystickremoved
+    love.gamepadaxis=function(joystick,axis,value,...)
+      noteStick(joystick,axis,value)
+      if oldAxis then return oldAxis(joystick,axis,value,...) end
+    end
+    love.joystickremoved=function(joystick,...)
+      if joystick then stickEvents[joystick]=nil end
+      if oldRemoved then return oldRemoved(joystick,...) end
+    end
     love.mousemoved = function(x,y,dx,dy,...)
       if select(1,...) == true then if oldMove then return oldMove(x,y,dx,dy,...) end; return end
       if battleCamera and battleDrag then
@@ -214,6 +288,7 @@ return function(mod)
       if oldKey then return oldKey(key,...) end
     end
     love.focus = function(focused,...)
+      stickFocused=focused~=false;clearStick()
       if not focused then battleTouch.clear();worldTouch.clear();stopBattleDrag();releaseMouse(); ActorWalk.clearKeys() end
       if oldFocus then return oldFocus(focused,...) end
     end
@@ -271,6 +346,7 @@ return function(mod)
       worldTouch.clear()
       if mouseCaptured then releaseMouse() end
     end
+    if installed and not Bridge.preActive() then stepStick(game,dt) end
     -- PRE-BUILD AT START: while its screen is up the player's input is held
     -- (cleared before the game reads it, every step); a fresh press of B
     -- skips it.  (Only a fresh press: B held to run through a door must not.)
@@ -284,6 +360,15 @@ return function(mod)
       end
     end
     return next(game, dt)
+  end)
+
+  -- Some engine/platform builds route mapped events straight through the
+  -- mod hook. Keep native controls and button rebinding fully intact.
+  pcall(function()
+    mod.hooks:wrap("input.gamepad", function(next,game,ev)
+      if ev and ev.phase=="axis" then noteStick(ev.joystick,ev.axis,ev.value) end
+      return next(game,ev)
+    end)
   end)
 
   -- The native virtual controls get first refusal before input.pointer.
@@ -310,8 +395,8 @@ return function(mod)
   end)
 
   -- a new session: the next pre-build takes the neighbours along too
-  mod.events:on("save.loaded", function() worldTouch.clear();battleTouch.clear();ActorWalk.clearKeys();capturedKeys={};previousNative=nil;resetInputPending=true;Bridge.newSession() end)
-  mod.events:on("save.created", function() worldTouch.clear();battleTouch.clear();ActorWalk.clearKeys();capturedKeys={};previousNative=nil;resetInputPending=true;Bridge.newSession() end)
+  mod.events:on("save.loaded", function() clearStick();worldTouch.clear();battleTouch.clear();ActorWalk.clearKeys();capturedKeys={};previousNative=nil;resetInputPending=true;Bridge.newSession() end)
+  mod.events:on("save.created", function() clearStick();worldTouch.clear();battleTouch.clear();ActorWalk.clearKeys();capturedKeys={};previousNative=nil;resetInputPending=true;Bridge.newSession() end)
   mod.events:on("battle.ended", function() ActorWalk.clearKeys();resetInputPending=true end)
 
   mod.hooks:wrap("input.key", function(next, game, ev)
