@@ -77,14 +77,17 @@ local function scripts(vm,who)
  make(TALK,{name..': I cannot wait to get my first POKEMON!\\pSee you at Professor OAK\'s lab, {PLAYER}!'},false)
 end
 local function spawn(vm,who)
- -- These cells are adjacent to the original dining area, outside the
- -- custom table/chair footprints and not on any native stairs or warps.
- local x,y
- for _,c in ipairs({{9,4},{9,5},{8,3},{9,3}}) do if safe(c[1],c[2]) then x,y=c[1],c[2];break end end
+ -- Native Mom is at (8,4), looking left. The packed house layout has
+ -- the matching west-side chair tiles (5,4)/(5,5) and the table at 6/7.
+ -- Prefer the opposite side; never spawn behind Mom at x=9.
+ local x,y,facing
+ for _,c in ipairs({{5,4,'right'},{5,5,'right'},{4,4,'right'},{4,5,'right'},{6,6,'up'},{7,6,'up'}}) do
+  if safe(c[1],c[2]) then x,y,facing=c[1],c[2],c[3];break end
+ end
  if not x then return end
  local owner='frlg_3d_character_starter_select:third_'..(who==1 and 'green' or 'red')
  scripts(vm,who)
- local id=O.addRuntimeObject(S.mapId,{x=x,y=y,graphicsId=who==1 and 7 or 0,movementType=9,facing='left',elevation=3,rangeX=0,rangeY=0,trainerType=0,scriptKey=TALK},owner)
+ local id=O.addRuntimeObject(S.mapId,{x=x,y=y,graphicsId=who==1 and 7 or 0,movementType=({up=7,right=10})[facing],facing=facing,elevation=3,rangeX=0,rangeY=0,trainerType=0,scriptKey=TALK},owner)
  if not id then return end
  active={id=id,owner=owner,vm=vm,map=S.mapId,who=who,x=x,y=y}
  for _,d in ipairs(O.runtimeByMap[S.mapId] or {}) do if d.id==id then active.lid=d.localId;break end end
@@ -109,7 +112,7 @@ local function tick()
  local a=active or spawn(vm,who);if not a then return end
  if Flags.getVar(vm.store,vm.ctx,SEEN)==0 and not a.attempted then
   local x,y=P.cellX,P.cellY
-  if not x or not y or math.abs(x-a.x)+math.abs(y-a.y)>4 then return end
+  if not x or not y or math.min(math.abs(x-a.x)+math.abs(y-a.y),math.abs(x-8)+math.abs(y-4))>4 then return end
   a.attempted=true;a.greeting=true;F.lock(LOCK)
   if not vm:start(INTRO) then unlock(a);a.attempted=false end
  end

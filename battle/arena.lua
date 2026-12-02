@@ -87,7 +87,7 @@ function A.doubleHomes(ar)
 end
 -- V23: spacious, balanced, local, wall-buffered formations. All coordinates are pixels.
 -- A coarse connected search is followed by exact swept station checks.
-function A.localPlan(origin,legal,terrain,preferred,enemy,enemyB,others,double,ground)
+function A.localPlan(origin,legal,terrain,preferred,enemy,enemyB,others,double,ground,lab)
   local function connected(start,limit)
     if not start then return function() return true end,{} end
     local seed=start
@@ -161,17 +161,18 @@ function A.localPlan(origin,legal,terrain,preferred,enemy,enemyB,others,double,g
   end
   -- Strong clearance first, then smaller safe formations for narrow routes.
   -- Do not fall back to an endpoint touching a blocked tile.
-  for _,minimum in ipairs({64,44,36}) do
-  for _,margin in ipairs({16,10,8}) do
+  for _,minimum in ipairs(lab and {80,64,56} or {64,44,36}) do
+  for _,margin in ipairs(lab and {12,8} or {16,10,8}) do
     local candidates={}
     for _,c in ipairs(centers) do
-      if A.distance(origin,c)<=48 then
+      if A.distance(origin,c)<=(lab and 64 or 48) then
       for i=0,15 do
         local a=i*math.pi/8;local dx,dy=math.cos(a),math.sin(a)
         for _,span in ipairs({112,96,80,72,56,44,36,28,24}) do
           local l={x=c.x-dx*span/2,y=c.y-dy*span/2};local r={x=c.x+dx*span/2,y=c.y+dy*span/2}
           if span>=minimum and legal(l.x,l.y) and legal(r.x,r.y) then
-            local score=span*.85-A.distance(origin,c)*1.15+(preferred and (dx*preferred.x+dy*preferred.y)*7 or 0)
+            local score=span*.85-A.distance(origin,c)*(lab and .60 or 1.15)+(preferred and (dx*preferred.x+dy*preferred.y)*7 or 0)
+            if lab then score=score+math.abs(dx)*8 end
             candidates[#candidates+1]={left=l,right=r,dx=dx,dy=dy,compact=span<64,score=score,clearance=margin}
           end
         end
@@ -181,7 +182,26 @@ function A.localPlan(origin,legal,terrain,preferred,enemy,enemyB,others,double,g
     table.sort(candidates,function(a,b) return a.score>b.score end)
     for _,raw in ipairs(candidates) do
       local ar=decorate(raw,legal)
-      if clear(ar.left,margin) and clear(ar.right,margin) and clear(ar.home[1],6) and clear(ar.home[2],6) and A.segment(ar.left,ar.right,legal) and reachP(ar.left) and reachE(ar.right) and (not double or A.doubleHomes(ar)) then
+      local labFeetOK=true
+      if lab then
+        -- Trainer meshes use native feet at tile centre +4 Y; reserve a
+        -- real buffer measured from those feet, not just the tile centres.
+        local lf={x=ar.left.x,y=ar.left.y+4}
+        local rf={x=ar.right.x,y=ar.right.y+4}
+        ar.home={A.lerp(ar.left,ar.right,.30),A.lerp(ar.left,ar.right,.70)}
+        ar.compact=false
+        local function projection(p) return (p.x-ar.center.x)*ar.dx+(p.y-ar.center.y)*ar.dy end
+        local lo,hi=projection(lf)+12,projection(rf)-12
+        function ar:inside(x,y)
+          local along=projection({x=x,y=y})
+          local across=-(x-self.center.x)*self.dy+(y-self.center.y)*self.dx
+          return along>=lo and along<=hi and abs(across)<=math.min(18,self.span*.25) and self.legal(x,y)
+        end
+        labFeetOK=clear(lf,8) and clear(rf,8) and ar:inside(ar.home[1].x,ar.home[1].y) and ar:inside(ar.home[2].x,ar.home[2].y)
+          and A.distance(lf,ar.home[1])>=12 and A.distance(rf,ar.home[2])>=12
+          and A.distance(ar.home[1],ar.home[2])>=20
+      end
+      if labFeetOK and clear(ar.left,margin) and clear(ar.right,margin) and clear(ar.home[1],6) and clear(ar.home[2],6) and A.segment(ar.left,ar.right,legal) and reachP(ar.left) and reachE(ar.right) and (not double or A.doubleHomes(ar)) then
         local ep,bp=ar.right,nil
         if enemyB then
           for _,side in ipairs({12,-12,16,-16,20,-20}) do

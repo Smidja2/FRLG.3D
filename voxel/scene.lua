@@ -10,12 +10,16 @@
 local use = ...
 local Buildings = use("building_data")
 local Landmarks = use("landmarks")
+local Anne=use("ssanne_departure")
+local StoryEvents=use("story_events")
+local PuzzleVisuals=use("puzzle_visuals")
 local Extra = use("extra_objects")
 local Grass = use("tall_grass")
 local Hedge = use("hedges")
 local Fence = use("fences")
 local Deck = use("wooden_decks")
 local Coast = use("coastal_objects")
+local Atmosphere = use("atmosphere")
 local Scene = {}
 local mountainRenderer
 function Scene.setMountainRenderer(m) mountainRenderer = m end
@@ -187,7 +191,9 @@ uniform float uNight;    // 0 day .. 1 night: lamps, doorways and windows light 
 uniform float uWinOn;    // 1: the light bake carries the windows' mask (its lower half)
 uniform float uWinLife;  // LIVED-IN WINDOWS: each window its own (some dark, warm or cool)
 uniform float uWinPhase; // 0..63: a step every quarter hour, for the odd window switching
-uniform float uBuildWin; // 1 only while drawing verified glass faces
+uniform float uBuildWin; // 1 window (including ship glass), 2 entrance glass, 3 lamp atlas, 4 separate bulb
+uniform float uAtmosphere; // 1 shaft, 2 forest pool, 3 lamp halo
+uniform float uAtmosNight;
 uniform Image uRefl;     // the mirrored pass (reflections), screen space
 uniform float uReflOn;   // how strongly water shows it (0 = off)
 uniform vec2 uScreen;    // target size in pixels
@@ -258,6 +264,23 @@ vec4 effect(vec4 color, Image unused, vec2 tc, vec2 sc) {
   // one-pixel step there rounds away (the blink's neighbour lookups saw
   // the same pixel again, so no eye ever matched)
   LOVE_HIGHP_OR_MEDIUMP vec2 uv = (vSampleK.xy / vSampleK.z - uOrigin) / uSize;
+  // Separate soft additive atmosphere pass. No lighting bake or actor effects.
+  if (uAtmosphere > 0.5) {
+    float fog = clamp((vDepth-uFogRange.x)/max(1.0,uFogRange.y-uFogRange.x),0.0,1.0);
+    float fade = 1.0-fog*fog*uFog.a;
+    float n = clamp(uAtmosNight,0.0,1.0);
+    vec3 hue = mix(vec3(1.0,0.73,0.36),vec3(0.53,0.76,1.0),n);
+    float a;
+    if (uAtmosphere < 1.5) {
+      float edge = 1.0-smoothstep(0.02,0.5,abs(uv.x-0.5));
+      a = edge*edge*smoothstep(0.0,0.10,uv.y)*(1.0-smoothstep(0.55,1.0,uv.y))*mix(0.14,0.085,n);
+    } else {
+      float radial = 1.0-smoothstep(0.0,0.5,length(uv-vec2(0.5)));
+      a = radial*radial*mix(0.16,0.10,n);
+      if (uAtmosphere > 2.5) { hue=vec3(1.0,0.77,0.41);a=radial*radial*0.30*n; }
+    }
+    return vec4(hue,a*fade);
+  }
   // Only the NPC adapter enables this pass, using its animated GLB mesh.
   // Preserve the same texture cutout as the visible model; never reflect ghosts.
   if (uSilhouette.a > 0.0) {
@@ -555,7 +578,16 @@ vec4 effect(vec4 color, Image unused, vec2 tc, vec2 sc) {
   if (uBuildWin > 0.5 && uNight > 0.0) {
     float glassL = dot(raw, LUM);
     vec3 warm = vec3(1.0, 0.76, 0.39) * (0.80 + 0.20 * glassL);
-    lit = mix(lit, warm, uNight * 0.93);
+    float glow = 0.93;
+    if (uBuildWin > 1.5 && uBuildWin < 2.5) {
+      // Blue entrance glass retains its original daytime texture; at night
+      // match the warm interior light of adjacent windows.
+      warm = vec3(1.0,0.78,0.43)*(0.86+0.14*glassL);glow=0.98;
+    } else if (uBuildWin > 2.5 && uBuildWin < 3.5) {
+      // Cycling Road lamp atlas: only the pale bulb strip emits, not metal posts.
+      glow *= step(0.700,uv.x)*(1.0-step(0.941,uv.x));
+    }
+    lit = mix(lit, warm, uNight * glow);
   }
   // Procedural stepped sea relief, confined to the original sea polygons.
   // The ray walks a small virtual height slab; no terrain displacement.
@@ -960,6 +992,7 @@ end
 local foliageRead, foliageTextures, foliageMeshes = nil, {}, {}
 local FOLIAGE_FILES = {
   oakLab = "interiors/oak_lab.jpg",
+  oakLabShelf = "interiors/bookshelf.png",
   landmark="foliage_models/landmark_palette.png",
   cutTree="foliage_models/cutTree.png",
   portPillar="foliage_models/portPillar.png",
@@ -1044,9 +1077,9 @@ local function foliageImage(kind)
   end
   local ok, texture = pcall(function()
     local raw = foliageRead(FOLIAGE_FILES[kind])
-    if kind == "oakLab" then
+    if kind == "oakLab" or kind == "oakLabShelf" then
       if type(raw) ~= "string" then return nil end
-      local image = love.graphics.newImage(love.filesystem.newFileData(raw, "oak_lab.jpg"))
+      local image = love.graphics.newImage(love.filesystem.newFileData(raw, kind=="oakLab" and "oak_lab.jpg" or "bookshelf.png"))
       image:setFilter("linear", "linear")
       image:setWrap("clamp", "clamp")
       return image
@@ -1076,9 +1109,9 @@ local function foliageImage(kind)
 end
 -- Packed copy of the supplied editable GLB. Single texture, single GPU batch.
 -- Geometry is in native pixel coordinates, UVs address the external compact painted texture.
-function Scene.appendOakLab(batches,owner,tick)
-  if not foliageRead or not foliageImage('oakLab') then return false end
-  local raw=foliageRead('interiors/oak_lab.bin')
+local function appendLabPart(batches,owner,tick,kind,path)
+  if not foliageRead or not foliageImage(kind) then return false end
+  local raw=foliageRead(path)
   if type(raw)~='string' or #raw<4 then return false end
   local function word(k) local a,b=raw:byte(k,k+1);return a+b*256 end
   local function signed(k) local v=word(k);return v>=32768 and v-65536 or v end
@@ -1092,9 +1125,18 @@ function Scene.appendOakLab(batches,owner,tick)
   for i=1,ni do local j=word(k);if j<1 or j>nv then return false end;indices[i]=j;k=k+2 end
   local mesh=love.graphics.newMesh(Scene.FORMAT,vertices,'triangles','static')
   mesh:setVertexMap(indices)
-  batches[#batches+1]={kind='oakLab',owner=tostring(owner),mesh=mesh,x0=0,y0=0,x1=208,y1=224}
+  batches[#batches+1]={kind=kind,owner=tostring(owner),mesh=mesh,x0=0,y0=0,x1=208,y1=224}
   if tick then tick() end
   return true,nv,ni/3
+end
+function Scene.appendOakLab(batches,owner,tick)
+  local parts={}
+  local ok,nv,nt=appendLabPart(parts,owner,tick,'oakLab','interiors/oak_lab.bin')
+  if not ok then return false end
+  local yes,sv,st=appendLabPart(parts,owner,tick,'oakLabShelf','interiors/oak_lab_shelves.bin')
+  if not yes then for _,b in ipairs(parts) do b.mesh:release() end;return false end
+  for _,b in ipairs(parts) do batches[#batches+1]=b end
+  return true,nv+sv,nt+st
 end
 local function releaseFoliage()
   for _, batch in ipairs(foliageMeshes) do
@@ -1266,6 +1308,7 @@ function Scene.buildFoliage(instances, tick)
       if tick then tick() end
     end
   end
+  for _,b in ipairs(Atmosphere.lamps(instances,Scene.FORMAT)) do result[#result+1]=b end
   return result
 end
 -- Outdoor buildings: packed local positions, original UVs, one rigid height per footprint.
@@ -1295,7 +1338,7 @@ function Scene.appendBuildings(batches,name,grid,owner,surface,tick)
     local data=assert(foliageRead(p[1]),"missing building mesh")
     local nv,ni=word(data,1),word(data,3)
     assert(nv>0 and ni>0 and ni%3==0 and #data==4+nv*12+ni*2,"bad building mesh")
-    local v,idx,ids={},{},{};local k=5
+    local v,idx,ids,rawV={},{},{},{};local k=5
     local objectIds={};local cursor=0
     for id,count in (Buildings.occlusion and Buildings.occlusion[p[1]] or ''):gmatch('(%d+):(%d+)') do
       for j=1,tonumber(count) do cursor=cursor+1;objectIds[cursor]=tonumber(id) end
@@ -1304,6 +1347,7 @@ function Scene.appendBuildings(batches,name,grid,owner,surface,tick)
       local x,y,z=signed(data,k)/16,signed(data,k+2)/16,signed(data,k+4)/32
       local u,vv=signed(data,k+6)/4096,signed(data,k+8)/4096
       local id=word(data,k+10)
+      rawV[i]={x,y,z,u,vv,id}
       v[i]={x+shiftX+(p[7] or 0),y+shiftY+(p[8] or 0),z+ground(p[9] or id),u,vv,0,0,1,1,1,1};ids[i]=p[9] and (20000+p[9]) or objectIds[i] or id;k=k+12
       if tick and i%512==0 then tick() end
     end
@@ -1312,7 +1356,7 @@ function Scene.appendBuildings(batches,name,grid,owner,surface,tick)
     -- Other teal slots include Blue's roof and signs.  Restrict to the
     -- known glass UV island AND near-vertical triangles; never roofs.
     local glassAtlas=({[1]=true,[3]=true,[15]=true,[17]=true,[18]=true})[p[2]]
-    local opaque,glass={},{}
+    local opaque,glass,doors={},{},{}
     local function glassFace(a,b,c)
       if not glassAtlas then return false end
       local function pane(q) return q[4]>=0.249 and q[4]<=0.376 and q[5]>=-0.001 and q[5]<=0.251 end
@@ -1325,9 +1369,27 @@ function Scene.appendBuildings(batches,name,grid,owner,surface,tick)
       local len=nx*nx+ny*ny+nz*nz
       return len>0.000025 and nz*nz<len*0.04
     end
+    local function doorFace(a,b,c)
+      if not (({[1]=true,[3]=true,[4]=true,[15]=true,[17]=true,[18]=true})[p[2]]) then return false end
+      local u=(a[4]+b[4]+c[4])/3;local vv=(a[5]+b[5]+c[5])/3
+      -- Shared entrance panes use atlas cell (0,0) or (2,0). No roof, sign or frame.
+      if not (vv>0 and vv<.25 and ((u>0 and u<.125) or (u>.25 and u<.375 and p[2]~=4))) then return false end
+      local slot=math.floor(u*8)
+      for _,q in ipairs({a,b,c}) do if q[4]<slot/8-.001 or q[4]>(slot+1)/8+.001 or q[5]<-.001 or q[5]>.251 then return false end end
+      local lo=math.min(a[3],b[3],c[3]);local hi=math.max(a[3],b[3],c[3])
+      if lo>5 or hi>35 or hi-lo<10 then return false end
+      local x,y,z=b[1]-a[1],b[2]-a[2],b[3]-a[3];local X,Y,Z=c[1]-a[1],c[2]-a[2],c[3]-a[3]
+      local nx,ny,nz=y*Z-z*Y,z*X-x*Z,x*Y-y*X;local len=nx*nx+ny*ny+nz*nz
+      if len<.000025 or nz*nz>=len*.04 then return false end
+      local ax,ay=(a[1]+b[1]+c[1])/3+(p[7] or 0),(a[2]+b[2]+c[2])/3+(p[8] or 0)
+      for _,pt in ipairs(Buildings.anchors[p[9] or a[6]] or {}) do
+        if math.abs(ax-pt[1])<=18 and math.abs(ay-pt[2])<=12 then return true end
+      end
+      return false
+    end
     for j=1,#idx,3 do
       local a,b,c=idx[j],idx[j+1],idx[j+2]
-      local out=glassFace(v[a],v[b],v[c]) and glass or opaque
+      local out=doorFace(rawV[a],rawV[b],rawV[c]) and doors or (glassFace(v[a],v[b],v[c]) and glass or opaque)
       out[#out+1]=a;out[#out+1]=b;out[#out+1]=c
       if tick and j%1536==1 then tick() end
     end
@@ -1352,10 +1414,10 @@ function Scene.appendBuildings(batches,name,grid,owner,surface,tick)
       end
       local mesh=love.graphics.newMesh(Scene.FORMAT,vertices,"triangles","static")
       mesh:setVertexMap(indices)
-      batches[#batches+1]={kind="buildingTex"..p[2],windowGlass=window,owner=tostring(owner),mesh=mesh,obstructions=spans,x0=p[3]+shiftX,y0=p[4]+shiftY,x1=p[5]+shiftX,y1=p[6]+shiftY}
+      batches[#batches+1]={kind="buildingTex"..p[2],windowGlass=window==1,blueDoor=window==2,owner=tostring(owner),mesh=mesh,obstructions=spans,x0=p[3]+shiftX,y0=p[4]+shiftY,x1=p[5]+shiftX,y1=p[6]+shiftY}
       if tick then tick() end
     end
-    batch(opaque,false);batch(glass,true)
+    batch(opaque,0);batch(glass,1);batch(doors,2)
   end
 end
 -- Route 17 inner guardrails: each point follows the same terrain surface
@@ -1407,15 +1469,32 @@ function Scene.appendCyclingRails(batches,paths,grid,owner,surface,tick)
   end
 end
 function Scene.cutTreeReady() return foliageImage("cutTree")~=nil end
-function Scene.appendLandmark(batches,key,x,y,z,owner,liveKey)
-  local model=Landmarks.models[key];local v={}
+function Scene.appendLandmark(batches,key,x,y,z,owner,liveKey,quarterTurn,scale)
+  local model=Landmarks.models[key];local v={};scale=scale or 1
   local x0,y0,x1,y1=math.huge,math.huge,-math.huge,-math.huge
   for _,q in ipairs(model.v) do
-    local a,b=x+q[1],y+q[2];x0,y0=math.min(x0,a),math.min(y0,b);x1,y1=math.max(x1,a),math.max(y1,b)
-    v[#v+1]={a,b,z+q[3],q[4],q[5],0,0,1,1,1,1}
+    local a,b=x+scale*(quarterTurn and -q[2] or q[1]),y+scale*(quarterTurn and q[1] or q[2]);x0,y0=math.min(x0,a),math.min(y0,b);x1,y1=math.max(x1,a),math.max(y1,b)
+    v[#v+1]={a,b,z+scale*q[3],q[4],q[5],0,0,1,1,1,1}
   end
-  local mesh=love.graphics.newMesh(Scene.FORMAT,v,'triangles','static');mesh:setVertexMap(model.i)
-  batches[#batches+1]={kind=(key=='cutTree' or key=='portPillar' or key=='pokemonStatue') and key or 'landmark',landmark=key,liveKey=liveKey,owner=tostring(owner),mesh=mesh,x0=x0,y0=y0,x1=x1,y1=y1}
+  local function append(indices,window)
+    if #indices==0 then return end
+    local mesh=love.graphics.newMesh(Scene.FORMAT,v,'triangles','static');mesh:setVertexMap(indices)
+    batches[#batches+1]={kind=(key=='cutTree' or key=='portPillar' or key=='pokemonStatue') and key or 'landmark',landmark=key,windowGlass=window,liveKey=liveKey,owner=tostring(owner),mesh=mesh,x0=x0,y0=y0,x1=x1,y1=y1}
+  end
+  if key=='ship' then
+    -- The original palette is shared by many landmarks. Select only this
+    -- ship's window/porthole triangles; exclude the black funnel caps.
+    local opaque,windows={},{}
+    local function pane(q)
+      return q[5]==0.03125 and (q[4]==0.15625 or (q[4]==0.03125 and q[3]>=3 and q[3]<=24))
+    end
+    for j=1,#model.i,3 do
+      local a,b,c=model.i[j],model.i[j+1],model.i[j+2]
+      local dest=(pane(model.v[a]) and pane(model.v[b]) and pane(model.v[c])) and windows or opaque
+      dest[#dest+1]=a;dest[#dest+1]=b;dest[#dest+1]=c
+    end
+    append(opaque,false);append(windows,true)
+  else append(model.i,false) end
 end
 function Scene.useFoliage(batches, keep)
   if foliageMeshes == batches then return end
@@ -1511,18 +1590,16 @@ local function drawFoliage(p, batches, excluded, only)
   local c = p.cull
   if c then c = { c[1] - 80, c[2] - 80, c[3] + 80, c[4] + 80 } end
   for _, batch in ipairs(batches) do
-    if (not batch.gateCell or not batch.gateLayout or (function() local x=(batch.gateCell-1)%batch.gateWidth;local y=math.floor((batch.gateCell-1)/batch.gateWidth);return batch.gateLayout:midAt(x,y)==batch.gateMid or (batch.gateProvider and batch.gateProvider(x,y).kind=="solid") end)()) and (batch.landmark~="ship" or p.shipVisible==true) and (not batch.liveKey or (p.cutVisible and p.cutVisible[batch.liveKey])) and (not excluded or not excluded[batch.owner]) and (not only or batch.owner == only)
-      and (not c or (batch.x1 >= c[1] and batch.x0 <= c[3]
+    if not batch.atmosphere and (not batch.gateCell or not batch.gateLayout or (function() local x=(batch.gateCell-1)%batch.gateWidth;local y=math.floor((batch.gateCell-1)/batch.gateWidth);local mid=batch.gateLayout:midAt(x,y);if batch.gateIce then return mid==857 or mid==858 end;if batch.gateArrow then return mid==batch.gateArrow end;return mid==batch.gateMid or (batch.gateProvider and batch.gateProvider(x,y) and batch.gateProvider(x,y).kind=="solid") end)()) and (batch.landmark~="ship" or p.shipVisible==true) and (not batch.shipBerthRock or p.shipVisible~=true) and (not batch.liveKey or (p.cutVisible and p.cutVisible[batch.liveKey])) and (not excluded or not excluded[batch.owner]) and (not only or batch.owner == only)
+      and (not c or (batch.landmark=="ship" and p.anne and p.anne.active) or (batch.x1 >= c[1] and batch.x0 <= c[3]
         and batch.y1 >= c[2] and batch.y0 <= c[4])) then
       local tex = batch.texture or foliageTextures[batch.kind] or foliageImage(batch.kind)
       if tex then
         send("uTex", tex)
-        send("uBuildWin", batch.windowGlass and 1 or 0)
         local bulb=batch.kind=="streetlightBulbL" or batch.kind=="streetlightBulbR"
-        if bulb then
-          local t=p.tint or {1,1,1};local n=p.lampNight or 0
-          send("uTint",{t[1]*(1-n)+n,t[2]*(1-n)+n*.95,t[3]*(1-n)+n*.78});send("uDesat",(p.desat or 0)*(1-n))
-        end
+        local movingShip=batch.landmark=="ship" and p.anne and p.anne.active
+        if movingShip then send("uShift",{(p.shiftX or 0)+p.anne.dx,(p.shiftY or 0)+p.anne.dy}) end
+        send("uBuildWin", batch.blueDoor and 2 or batch.windowGlass and 1 or batch.kind=="streetlight" and 3 or bulb and 4 or 0)
         local grass=batch.kind=="tallGrass"
         -- Only explicitly tagged ceilings can fade in indoor/cave maps.
         local roof=batch.caveRoof==true or batch.indoorRoof==true
@@ -1537,11 +1614,11 @@ local function drawFoliage(p, batches, excluded, only)
         if not (batch.indoorRoof and p.hideCaveRoof) then
           if activeObstruction and not p.roofOnlyReveal and batch.obstructions then drawObstructionBatch(batch) else love.graphics.draw(batch.mesh) end
         end
+        if movingShip then send("uShift",{p.shiftX or 0,p.shiftY or 0}) end
         send("uRoofFade",0)
         if batch.caveWater then send("uCaveWater",0) end
         if fountain then send("uFountainFlow",0) end
         if grass then send("uGrassWind",0) end
-        if bulb then send("uTint",p.tint or {1,1,1});send("uDesat",p.desat or 0) end
       end
     end
   end
@@ -1984,6 +2061,47 @@ function Scene.drawLiveRocks(p)
     end
   end
 end
+-- Shared approved cinematic geometry, converted once per needed heading.
+local ferryMeshes={}
+function Scene.ferryReady(angle)
+  angle=angle or 0
+  if ferryMeshes[angle]~=nil then return ferryMeshes[angle]~=false end
+  local ok,b=pcall(function()
+    local raw=assert(foliageRead('assets/ships/seagallop.bin'))
+    local n,k=love.data.unpack('<I4',raw)
+    assert(n>0 and n%3==0 and #raw==4+n*16)
+    local rows={{},{}}
+    for i=1,n,3 do
+      local tri,glass={},true
+      for j=1,3 do
+        local x,y,z,r,g,b,a
+        x,y,z,r,g,b,a,k=love.data.unpack('<fffBBBB',raw,k)
+        glass=glass and a>127
+        local xx,yy=x*8,z*8
+        if angle==1 then xx,yy=-yy,xx end
+        tri[j]={xx,yy,y*8,.5,.5,0,0,r/255,g/255,b/255,1}
+      end
+      local dest=rows[glass and 2 or 1];for _,v in ipairs(tri) do dest[#dest+1]=v end
+    end
+    local batches={}
+    for j,v in ipairs(rows) do if #v>0 then
+      batches[#batches+1]={kind='ferry',texture=white(),windowGlass=j==2,mesh=love.graphics.newMesh(Scene.FORMAT,v,'triangles','static'),x0=-24,x1=24,y0=-24,y1=24}
+    end end
+    return batches
+  end)
+  ferryMeshes[angle]=ok and b or false
+  return ok
+end
+function Scene.drawLiveFerry(p)
+  for _,o in ipairs(p.ferryActors or {}) do
+    local b=ferryMeshes[o.angle or 0]
+    if b then
+      send('uRockLift',o.z or -11)
+      drawFoliage({shiftX=o.x,shiftY=o.y,ground=p.ground,groundX=p.groundX,groundY=p.groundY,tint=p.tint,desat=p.desat,light=false},b)
+      send('uRockLift',0)
+    end
+  end
+end
 local function drawConnected(p)
   if p.staticTerrain then
     -- Dedicated static terrain draw: every map owns its texture and mesh.
@@ -2084,7 +2202,7 @@ local function drawConnected(p)
         hideRoof=p.cam.ez>=43
       end
       drawFoliage({hideCaveRoof=hideRoof,roofOnlyReveal=p.roofOnlyReveal,shiftX=sx,shiftY=sy,cull=c and {c[1]-sx,c[2]-sy,c[3]-sx,c[4]-sy},
-        ground=e.texture,groundX=sx,groundY=sy,light=false,tint=p.tint,desat=p.desat,lampNight=p.lampNight,shipVisible=(e==p.staticTerrain and p.shipVisible),cutVisible=(e==p.staticTerrain and p.cutVisible or nil)},e.foliage)
+        ground=e.texture,groundX=sx,groundY=sy,light=false,tint=p.tint,desat=p.desat,lampNight=p.lampNight,shipVisible=p.shipVisible,anne=(e==p.staticTerrain and p.anne or nil),cutVisible=(e==p.staticTerrain and p.cutVisible or nil)},e.foliage)
     end
     if e.scenicFoliage then
       drawFoliage({shiftX=0,shiftY=0,cull=p.cull,ground=e.texture,groundX=0,groundY=0,light=false,tint=p.tint,desat=p.desat},e.scenicFoliage)
@@ -2098,6 +2216,7 @@ local function drawConnected(p)
     trees(p.staticTerrain,0,0)
     for _,n in ipairs(p.connected or {}) do trees(n.entry,n.sx,n.sy) end
     Scene.drawLiveRocks(p)
+    Scene.drawLiveFerry(p)
     send("uShift",{0,0})
     send("uTex",p.ground)
     send("uOrigin",{p.groundX,p.groundY})
@@ -2419,6 +2538,7 @@ function Scene.render(p)
   send("uDesat", p.desat or 0)
   send("uBuildWin", 0)
   send("uNight", p.night or 0)
+  send("uAtmosphere",0);send("uAtmosNight",0)
   -- (the bake is twice as tall when it carries the windows' mask)
   local winOn = 0
   if lit and lightRect and lightImage then
@@ -2678,6 +2798,32 @@ function Scene.render(p)
     send("uCloudOn", 0)
   end
 
+  -- Shared shafts and halos, after opaque actors so light respects depth.
+  -- No geometry or GPU allocations occur in this pass.
+  if p.staticTerrain then
+    love.graphics.setDepthMode("lequal",false)
+    love.graphics.setBlendMode("add")
+    send("uAtmosNight",p.lampNight or 0);send("uLocalUV",1)
+    send("uOrigin",{0,0});send("uSize",{1,1});send("uTex",white())
+    send("uMapClipOn",0);send("uMapMaskCount",0)
+    send("uActors",0);send("uTerrain",0);send("uPartOn",0);send("uWindV",0)
+    send("uRockLift",0);send("uRevealOn",0);send("uRoofFade",0)
+    local function effects(e,sx,sy)
+      send("uShift",{sx,sy})
+      local c=p.cull
+      for _,b in ipairs(e.foliage or {}) do
+        if b.atmosphere and (b.atmosphere~=3 or (p.night or 0)>.01)
+          and (not c or (b.x1+sx>=c[1]-80 and b.x0+sx<=c[3]+80 and b.y1+sy>=c[2]-80 and b.y0+sy<=c[4]+80)) then
+          send("uAtmosphere",b.atmosphere);love.graphics.draw(b.mesh)
+        end
+      end
+    end
+    effects(p.staticTerrain,0,0)
+    for _,n in ipairs(p.connected or {}) do effects(n.entry,n.sx,n.sy) end
+    send("uAtmosphere",0);send("uAtmosNight",0);send("uLocalUV",0);send("uShift",{0,0})
+    love.graphics.setBlendMode("alpha")
+  end
+
   -- chimneys and their smoke (smoke.lua): the stacks solid, in the day's
   -- light; the puffs soft, hidden by what stands in front, hiding nothing
   local nc = meshes.chimneys and meshes.chimneys.count or 0
@@ -2704,6 +2850,56 @@ function Scene.render(p)
       send("uTex", puffTexture())
       send("uSize", { 16, 16 })
       drawMesh("puffs")
+    end
+  end
+
+  -- Ship smoke and wake use the existing 16x16 soft puff texture; no asset duplicate.
+  if p.anne and p.anne.visible and p.staticTerrain then
+    local sv,si={},{}
+    local function add(entry,sx,sy,a)
+      if not entry or not entry.shipSite then return end
+      local site=entry.shipSite
+      local q={x=site.x+(sx or 0),y=site.y+(sy or 0),z=site.z,sea=site.sea,scale=site.scale}
+      local v,i=Anne.particles(q,a,p.anneTime or 0,p.cam)
+      local n=#sv;for _,r in ipairs(v) do sv[#sv+1]=r end
+      for _,r in ipairs(i) do si[#si+1]=r+n end
+    end
+    add(p.staticTerrain,0,0,p.anne)
+    for _,n in ipairs(p.connected or {}) do add(n.entry,n.sx,n.sy,{visible=true,active=false}) end
+    if #sv>0 then
+      fill('annePuffs',sv,#sv,si,#si)
+      love.graphics.setDepthMode('lequal',false)
+      love.graphics.setBlendMode('alpha')
+      send('uTerrain',0);send('uLocalUV',0);send('uLit',0);send('uEdge',0)
+      send('uCutout',-1);send('uShift',{0,0});send('uOrigin',{0,0});send('uSize',{16,16})
+      send('uTex',puffTexture());send('uTint',p.tint or {1,1,1});send('uDesat',p.desat or 0)
+      drawMesh('annePuffs')
+    end
+  end
+
+  -- Native cell separator, light only; no script or machine collision edits.
+  if p.storyEvent then
+    local sv,si=StoryEvents.particles(p.storyEvent,p.cam)
+    if #sv>0 then
+      fill('storyPuffs',sv,#sv,si,#si)
+      love.graphics.setDepthMode('lequal',false);love.graphics.setBlendMode('alpha')
+      send('uTerrain',0);send('uActors',0);send('uLocalUV',0);send('uLit',0);send('uEdge',0)
+      send('uCutout',-1);send('uShift',{0,0});send('uOrigin',{0,0});send('uSize',{16,16})
+      send('uTex',puffTexture());send('uTint',p.tint or {1,1,1});send('uDesat',p.desat or 0)
+      drawMesh('storyPuffs')
+    end
+  end
+
+  -- Native puzzle visuals: reuse existing particle texture and depth pass.
+  if p.puzzleVisual then
+    local sv,si=PuzzleVisuals.particles(p.puzzleVisual,p.cam)
+    if #sv>0 then
+      fill('puzzlePuffs',sv,#sv,si,#si)
+      love.graphics.setDepthMode('lequal',false);love.graphics.setBlendMode('alpha')
+      send('uTerrain',0);send('uActors',0);send('uLocalUV',0);send('uLit',0);send('uEdge',0)
+      send('uCutout',-1);send('uShift',{0,0});send('uOrigin',{0,0});send('uSize',{16,16})
+      send('uTex',puffTexture());send('uTint',p.tint or {1,1,1});send('uDesat',p.desat or 0)
+      drawMesh('puzzlePuffs')
     end
   end
 
@@ -2881,6 +3077,7 @@ function Scene.retroShader()
 end
 
 function Scene.release()
+  for k,b in pairs(ferryMeshes) do if b then Scene.releaseFoliageBatches(b) end;ferryMeshes[k]=nil end
   for k,b in pairs(liveRockMeshes) do Scene.releaseFoliageBatches(b);liveRockMeshes[k]=nil end
   worldFillerKey = nil
   -- Saved terrain and foliage are distinct graphics resources even when not active.

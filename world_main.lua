@@ -24,6 +24,10 @@ return function(mod)
   end
 
   local Bridge = use("bridge")
+  use("story_events").install()
+  mod.exports.storyEventVisual = use("story_events").current
+  mod.exports.storyEventActor = use("story_events").actor
+  mod.exports.storyMapKind = use("story_events").mapKind
   local Mobile = use("mobile_view")
   local battleTouch = Mobile.newGesture()
   local worldTouch = Mobile.newGesture({minPitch=-25,maxPitch=60,basePitch=18,minZoom=.45,maxZoom=2.5})
@@ -92,7 +96,7 @@ return function(mod)
       weather3d = false,
       breath = "off",
       blink = false,
-      nightlights = false,
+      nightlights = true,
       reflect = false,
       sway = false,
       critters = mod.options:get("fireflies") ~= "off",
@@ -232,6 +236,8 @@ return function(mod)
       return false
     end
     sync()
+    local ferryOk,ferryErr=pcall(use('seagallop_cinematic').install,mod)
+    if not ferryOk then mod.log:warn('3D ferry unavailable: %s',tostring(ferryErr)) end
     local moveOk, moveErr = ActorWalk.install(mod, Bridge)
     if not moveOk then mod.log:warn("Free 3D movement unavailable: %s", tostring(moveErr)) end
     return true

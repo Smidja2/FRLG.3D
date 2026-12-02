@@ -12,6 +12,8 @@ local C=require('src.core.game3.collision')
 local P=require('src.core.game3.player')
 local R=require('src.core.game3.runtime')
 local Trainers=require('src.core.game3.scripting.trainers')
+local Map=require('src.core.game3.map')
+local Sites=assert((loadstring or load)(assert(mod:read('selection/quest_sites.lua')),'@selection/quest_sites.lua'))()
 local KEY='__frlg_expanded_rival';local LOCK='frlg_expanded_rival'
 local THIRD,WHO=0x7F32,0x7F33
 local names={[1]='BULBASAUR',[4]='CHARMANDER',[7]='SQUIRTLE'}
@@ -27,13 +29,25 @@ local events={
  {map='VICTORYROAD',badge=8,flag=0x7F3C,level=56,green={{40,53},{132,54},{36,54},{31,53},{210,54}},red={{62,53},{25,54},{143,54},{130,53},{142,54}},hello='This is our last test before the LEAGUE. Give it everything you have!'},
  {map='PALLETTOWN',badge=8,flag=0x7F3D,level=72,green={{40,68},{132,69},{36,70},{31,69},{210,70}},red={{62,68},{25,69},{143,70},{130,69},{142,70}},hello='You became CHAMPION! Let us have a battle like old times.',post=true},
 }
-local active,lastVm,lastMap,lastX,lastY,failed,postUsed
-local function mapKey(m) return tostring(m or ''):upper():gsub('[^A-Z0-9]',''):gsub('^MAP',''):gsub('^FR',''):gsub('^LG','') end
-local function badgeCount(vm) local n=0;for i=0,7 do if Flags.getFlag(vm.store,vm.ctx,0x820+i) then n=n+1 end end;return n end
+local active,staged,lastVm,lastStore,lastMap,lastX,lastY,failed
+local TALK=KEY..'_talk'
+local function removeStage() local a=staged;staged=nil;if a then pcall(O.removeRuntimeObject,a.id,a.owner) end end
+-- The field scripting Space can identify maps by native group:number rather
+-- than a symbolic name. Support both, without changing the event roster.
+local nativeKeys={['1:0']='VIRIDIANFOREST',['1:39']='VICTORYROAD1F',['1:40']='VICTORYROAD2F',['1:41']='VICTORYROAD3F',['3:0']='PALLETTOWN',['3:3']='CERULEANCITY',['3:4']='LAVENDERTOWN',['3:5']='VERMILIONCITY',['3:6']='CELADONCITY',['3:7']='FUCHSIACITY',['3:8']='CINNABARISLAND'}
+local function mapKey(m)
+ local g,n=tostring(m or ''):match('^(%d+)[:/,](%d+)$')
+ if g then return nativeKeys[tonumber(g)..':'..tonumber(n)] or '' end
+ return tostring(m or ''):upper():gsub('[^A-Z0-9]',''):gsub('^MAP',''):gsub('^FR',''):gsub('^LG','')
+end
+local function badgeCount(vm) local n=0;for i=0,7 do local v=Flags.getFlag(vm.store,vm.ctx,0x820+i);if v==true or v==1 then n=n+1 end end;return n end
 local function match(e,k) return k==e.map or (e.map=='VICTORYROAD' and k:match('^VICTORYROAD[123]F$')) end
 local function choose(vm,k,b)
  for _,e in ipairs(events) do
-  if match(e,k) and b>=e.badge and (e.post and not postUsed and Flags.getFlag(vm.store,vm.ctx,0x82C) or not e.post and Flags.getVar(vm.store,vm.ctx,e.flag)==0) then return e end
+  if match(e,k) and b>=e.badge and (tonumber(Flags.getVar(vm.store,vm.ctx,e.flag)) or 0)==0 then
+   local champ=Flags.getFlag(vm.store,vm.ctx,0x82C);champ=champ==true or champ==1
+   if (e.post and champ) or (not e.post and not champ) then return e end
+  end
  end
 end
 local dirs={{0,-1,0x11,0x10,0,1,'down'},{1,0,0x13,0x12,2,3,'left'},{-1,0,0x12,0x13,3,2,'right'},{0,1,0x10,0x11,1,0,'up'}}
@@ -97,29 +111,36 @@ Ops.dispatch=function(vm,row,...)
  Flags.setVar(vm.store,ctx,Ctx.VAR_LAST_TALKED,a.lid);Ctx.selectObject(ctx,a.lid)
  local foe=Trainers.foeFromId(a.tid)
  if not foe or not vm.adapters or not vm.adapters.startTrainerBattle then vm:halt(true);return true end
- local function valid() return active==a and S.vm==vm and S.mapId==a.map end
+ local function valid() return active==a and S.vm==vm and vm.store==a.store and S.mapId==a.map end
  local function stop() if valid() then vm:halt(true);F.unlock() end end
  ctx.mode='native';ctx.status='waiting';ctx.nativePoll=function()return ready end
  local function done(result)
   if not valid() then return end
   if result~='win' then stop();return end
-  if a.event.post then postUsed=true end
   Flags.setVar(vm.store,ctx,a.event.flag,1);ready=true
  end
  local ok,result=pcall(vm.adapters.startTrainerBattle,foe,done,{trainerId=a.tid,trainerName=a.record.name,trainerPicId=a.record.pic,defeatText=Text.fromAscii('That was a great battle!',{dialect='frlg'}),cancel=stop,failed=stop})
  if not ok or not result then stop() end
  return true
 end
-local function begin(vm,e,who,sp,b,x,y)
- local p=plan(x,y);if not p then return false end
- local name=who==1 and 'GREEN' or 'RED'
- local owner='frlg_3d_character_starter_select:third_'..(who==1 and (b>=4 and 'leaf' or 'green') or 'red')
+local function stage(vm,e,who,b,x,y)
+ local spots=Sites.site(C,Map.currentDef and Map.currentDef(),x,y,function(a,c)local p=plan(a,c);return p and {p} end)
+ if not spots then return end
+ local p=spots[1];local owner='frlg_3d_character_starter_select:third_'..(who==1 and (b>=4 and 'leaf' or 'green') or 'red')
  local mt=({up=7,down=8,left=9,right=10})[p.facing]
- local id=O.addRuntimeObject(S.mapId,{x=p.x,y=p.y,graphicsId=who==1 and 7 or 0,movementType=mt,facing=p.facing,elevation=3,rangeX=0,rangeY=0,trainerType=0},owner)
- if not id then return false end
- active={id=id,owner=owner,vm=vm,map=S.mapId,event=e};local a=active
+ vm.scripts[TALK]={{op='end'}}
+ local id=O.addRuntimeObject(S.mapId,{x=p.x,y=p.y,graphicsId=who==1 and 7 or 0,movementType=mt,facing=p.facing,elevation=3,rangeX=0,rangeY=0,trainerType=0,scriptKey=TALK},owner)
+ if not id then return end
+ local a={id=id,owner=owner,vm=vm,store=vm.store,map=S.mapId,event=e,spot=p};staged=a
  for _,d in ipairs(O.runtimeByMap[S.mapId] or {}) do if d.id==id then a.lid=d.localId;break end end
- if not a.lid or not O.find(a.lid) then cleanup();return false end
+ if not a.lid or not O.find(a.lid) then removeStage();return end
+ return a
+end
+local function begin(vm,e,who,sp,b,x,y)
+ if not staged or staged.event~=e or staged.vm~=vm or staged.store~=vm.store or staged.map~=S.mapId then return false end
+ local a=staged;staged=nil;active=a;local p=a.spot
+ local name=who==1 and 'GREEN' or 'RED'
+ p.playerFace=Sites.face(x,y,p.x,p.y)
  if e.level then
   -- Private runtime ID: never write native trainer flags for it.
   a.tid=30000
@@ -139,29 +160,51 @@ local function begin(vm,e,who,sp,b,x,y)
  local function add(r)rows[#rows+1]=r end
  local function move(lid,seq)add({op='applymovement',localId=lid,movement=seq});add({op='waitmovement',localId=lid}) end
  local function msg(tag,t)local k=KEY..'_'..tag;vm.text[k]=Text.fromAscii(name..': '..t,{dialect='frlg'});add({op='message',ptr=k});add({op='waitmessage'});add({op='waitbuttonpress'});add({op='closemessage'}) end
- move(0xFF,{p.playerFace,0xFE});move(a.lid,p.go)
+ move(0xFF,{p.playerFace,0xFE})
  msg('hello',e.hello)
  if e.level then add({op='frlg_friendly_battle'});msg('after','That was fun, {PLAYER}! See you again on the road!') else msg('after','Good luck, {PLAYER}! See you again soon!');add({op='setvar',e.flag,1}) end
- move(a.lid,p.back);add({op='releaseall'});add({op='end'});vm.scripts[KEY]=rows
+ add({op='releaseall'});add({op='end'});vm.scripts[KEY]=rows
  F.lock(LOCK);if not vm:start(KEY) then cleanup();return false end;return true
 end
 local function tick()
  local vm=S.vm
- if active then if active.vm~=vm or active.map~=S.mapId or not vm:isRunning() then cleanup() end;return end
- if lastVm~=vm or lastMap~=S.mapId then lastVm,lastMap=vm,S.mapId;lastX,lastY=nil,nil;failed=nil;postUsed=nil end
+ if active then if active.vm~=vm or active.store~=(vm and vm.store) or active.map~=S.mapId or not vm:isRunning() then cleanup() end;return end
+ if lastVm~=vm or lastStore~=(vm and vm.store) or lastMap~=S.mapId then removeStage();lastVm,lastStore,lastMap=vm,vm and vm.store,S.mapId;lastX,lastY=nil,nil;failed=nil end
  if failed or not F.running or not S.active or not vm or not vm.store or O._mapId~=S.mapId or C._mapId~=S.mapId then return end
  if vm:isRunning() or F.isLocked() or P.moving or P.boulderPush or P.surfing or (R.uiBusy and R.uiBusy()) then return end
  local game=F._game;local world=game and (game.overworld or game.world)
  if (world and world.mapSetup) or S._pendingOnFrame or S._deferOnFrameForFade or (F.callbackPending and F.callbackPending()) then return end
- local x,y=P.cellX,P.cellY;if not x or not y or (lastX==x and lastY==y) then return end
+ local x,y=P.cellX,P.cellY;if not x or not y then return end
  local sp,who=Flags.getVar(vm.store,vm.ctx,THIRD),Flags.getVar(vm.store,vm.ctx,WHO)
- if not names[sp] or (who~=1 and who~=2) then return end
- local b=badgeCount(vm);local e=choose(vm,mapKey(S.mapId),b);if not e then return end
- if e.level then local session=R.getSession and R.getSession();local healthy=false;for _,m in ipairs(session and session.party or {}) do if not m.isEgg and (tonumber(m.hp) or 0)>0 then healthy=true;break end end;if not healthy then return end end
- lastX,lastY=x,y
- local ok,err=pcall(begin,vm,e,who,sp,b,x,y);if not ok then cleanup();failed=true;mod.log:warn('Friendly rival encounter unavailable: %s',tostring(err)) end
+ if not names[sp] or (who~=1 and who~=2) then removeStage();return end
+ local b=badgeCount(vm);local e=choose(vm,mapKey(S.mapId),b)
+ if staged and (not e or staged.event~=e) then removeStage() end
+ if not e or staged then return end
+ -- Avoid duplicating the Champion invitation NPC in Pallet Town.
+ if e.post then
+  local invited=false;for _,id in ipairs({0x7F44,0x7F46,0x7F47,0x7F4D,0x7F50,0x7F51,0x7F53}) do if (tonumber(Flags.getVar(vm.store,vm.ctx,id)) or 0)>0 then invited=true;break end end
+  if not invited then return end
+ end
+ local ok,a=pcall(stage,vm,e,who,b,x,y);if not ok or not a then removeStage();failed=true;if not ok then mod.log:warn('Friendly rival meeting unavailable: %s',tostring(a)) end end
+end
+local talk=Vm.startTalk
+if type(talk)=='function' then
+ Vm.startTalk=function(self,k,lid,facing,...)
+  local a=staged
+  if not active and a and a.vm==self and a.store==self.store and a.map==S.mapId and tonumber(lid)==tonumber(a.lid) and not self:isRunning() then
+   local sp,who=Flags.getVar(self.store,self.ctx,THIRD),Flags.getVar(self.store,self.ctx,WHO)
+   local e=choose(self,mapKey(S.mapId),badgeCount(self));local ready=not (e and e.level)
+   if e and e.level then local session=R.getSession and R.getSession();for _,m in ipairs(session and session.party or {}) do if not m.isEgg and (tonumber(m.hp) or 0)>0 then ready=true;break end end end
+   if e==a.event and ready and names[sp] and (who==1 or who==2) then
+    local ok,result=pcall(begin,self,e,who,sp,badgeCount(self),P.cellX,P.cellY)
+    if ok and result then return result end
+    cleanup();removeStage();if not ok then mod.log:warn('Friendly rival talk unavailable: %s',tostring(result)) end
+   end
+  end
+  return talk(self,k,lid,facing,...)
+ end
 end
 local update=F.update;F.update=function(...)local r=update(...);tick();return r end
 local halt=Vm.halt;Vm.halt=function(self,...)local own=active and active.vm==self;local r=halt(self,...);if own then cleanup() end;return r end
-if F.stop then local stop=F.stop;F.stop=function(...)cleanup();lastVm=nil;lastMap=nil;return stop(...) end end
+if F.stop then local stop=F.stop;F.stop=function(...)cleanup();removeStage();lastVm=nil;lastStore=nil;lastMap=nil;return stop(...) end end
 mod.log:info('FRLG V12 manga rival encounters installed')

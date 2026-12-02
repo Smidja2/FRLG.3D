@@ -89,7 +89,7 @@ function I.build(s,g,own,p,scale,Scene,HF,tick,data)
   local cx,cy=math.floor(x/16),math.floor(y/16)
   if cx<0 or cy<0 or cx>=W or cy>=H then return nil end
   local j=cy*W+cx+1
-  if water[j] and not fresh[j] then return sea end
+  if water[j] and not fresh[j] and not s.eventIsland then return sea end
   local best,priority=nil,-1
   for _,t in ipairs(buckets[j] or {}) do
    local px,py=x-t[1],y-t[2];local u=(px*t[7]-py*t[6])*t[10];local v=(t[4]*py-t[5]*px)*t[10]
@@ -99,6 +99,7 @@ function I.build(s,g,own,p,scale,Scene,HF,tick,data)
    end
   end
   if fresh[j] then return (priority>=4 and best) or fresh[j] end
+  if s.eventIsland then return best or sea end
   return (priority>0 and best) or heights[j] or best
  end
  g.emberSample=sample

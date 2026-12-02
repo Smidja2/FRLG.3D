@@ -27,6 +27,7 @@ local Ember = use('ember_exterior')
 local Islands = use('island_exterior')
 local Harbor = use('harbor_refinement')
 local LeagueStructures = use('league_structures')
+local Atmosphere = use('atmosphere')
 local W = { maps = {}, jobs = {}, links = {}, tiles = {} }
 local function size(d) local l=d and d.midLayout; return l and (l.trueWidth or l.width),l and (l.trueHeight or l.height) end
 local variants={}
@@ -73,6 +74,7 @@ local function build(p,scale,tick)
     local g={px=0,py=0,cols=w,rows=h,vcols=w*HF.PER,vrows=h*HF.PER,S={},W={},FL={},H={},falls={},slopes={}}
     local batches,nv,tris=Cave.mesh(own,cave,g,tick,Scene.FORMAT)
     if batches then
+      if cave.forest then Atmosphere.forest(batches,own,g,Scene.FORMAT) end
       local data=love.image.newImageData(1,1);data:setPixel(0,0,1,1,1,1)
       local tex=love.graphics.newImage(data);data:release()
       local offshore
@@ -616,7 +618,33 @@ local function build(p,scale,tick)
     end
     offshore=Scene.makePiece(vs,is,#vs,#is,tick,-768,-768,w*16+768,h*16+768)
   end
-  local foliage=Scene.buildFoliage(g.foliageInstances,tick)
+  -- Keep decorative sea rocks out of the docked hull; restore them when the
+  -- native departure flag hides the ship. Native metatiles remain untouched.
+  -- Shared 3.375x ship: retain the near hull edge and boarding alignment.
+  -- Harbor copy retains the existing gangway-facing hull edge.
+  local shipScale=3.375
+  local shipX,shipY
+  if name=='VermilionCity' then shipX,shipY=376,608+20.17*(shipScale-2.25)
+  elseif name=='SSAnne_Exterior' then shipX,shipY=520,239.83+20.17*shipScale end
+  local berth=shipX and {shipX-64*shipScale,shipY-20.17*shipScale,shipX+64*shipScale,shipY+20.17*shipScale}
+  local normal,berthRocks={},{}
+  for _,o in ipairs(g.foliageInstances or {}) do
+    local near=false
+    if berth and (o.type=='rock1' or o.type=='rock2') then
+      local model=Extra.models[o.type]
+      if model then
+        local a,b,c,d=math.huge,math.huge,-math.huge,-math.huge
+        for _,q in ipairs(model.v) do
+          local x,y=o.x+q[1]*(o.scale or 1),o.y+q[2]*(o.scale or 1)
+          a,b,c,d=math.min(a,x),math.min(b,y),math.max(c,x),math.max(d,y)
+        end
+        near=c>=berth[1] and a<=berth[3] and d>=berth[2] and b<=berth[4]
+      end
+    end
+    local list=near and berthRocks or normal;list[#list+1]=o
+  end
+  local foliage=Scene.buildFoliage(normal,tick)
+  for _,b in ipairs(Scene.buildFoliage(berthRocks,tick)) do b.shipBerthRock=true;foliage[#foliage+1]=b end
   if emberBatches then for _,b in ipairs(foliage) do emberBatches[#emberBatches+1]=b end;foliage=emberBatches end
   Harbor.append(foliage,Scene.FORMAT,name,own.cell,g,p.mapId,HF.surfaceAt,tick)
   if own.family=="frlg" or p.family=="frlg" then LeagueStructures.append(foliage,Scene.FORMAT,name,own.cell,g,p.mapId,HF.surfaceAt,tick) end
@@ -646,10 +674,17 @@ local function build(p,scale,tick)
     end
 
   end
-  if name=='SSAnne_Exterior' then Scene.appendLandmark(foliage,'ship',520,260,g.seaLevel or -11,p.mapId)
+  if name=='SSAnne_Exterior' then
+    -- Keep the original harbor-facing edge and boarding deck height.
+    Scene.appendLandmark(foliage,'ship',shipX,shipY,(g.seaLevel or -11)-11*(shipScale-1),p.mapId,nil,false,shipScale)
+  elseif name=='VermilionCity' then
+    -- City-side visual proxy of the same ship, alongside the south pier.
+    -- The harbor is a separate native warp map, not a physical connection.
+    -- No new surface, warp or collision; the live flag gates both meshes.
+    Scene.appendLandmark(foliage,'ship',shipX,shipY,(g.seaLevel or HF.WATER)-11*(shipScale-1),p.mapId,nil,false,shipScale)
   elseif name=='FiveIsland_MemorialPillar' and g.memorial then Scene.appendLandmark(foliage,'memorial',144,696,HF.surfaceAt(g,144,696) or 0,p.mapId) end
   if name and (own.family=="frlg" or p.family=="frlg") then Scene.appendBuildings(foliage,name,g,p.mapId,HF.surfaceAt,tick) end
-  return {mapId=p.mapId,mapName=name,cutTrees=cutTrees,scenicFoliage=scenicFoliage,scenicProxies=scenicProxies,scenery=scenery,scenerySea=scenerySea,offshore=offshore,seaMaterial=seaMaterial,seaOrigin=pos and {pos.x*16,pos.y*16} or nil,grid=g,pieces=pieces,texture=tex,foliage=foliage,flySpots=flySpots,verts=nv,tris=ni/3,
+  return {mapId=p.mapId,mapName=name,shipSite=shipX and {x=shipX,y=shipY,z=(g.seaLevel or -11)-11*(shipScale-1),sea=g.seaLevel or -11,scale=shipScale},cutTrees=cutTrees,scenicFoliage=scenicFoliage,scenicProxies=scenicProxies,scenery=scenery,scenerySea=scenerySea,offshore=offshore,seaMaterial=seaMaterial,seaOrigin=pos and {pos.x*16,pos.y*16} or nil,grid=g,pieces=pieces,texture=tex,foliage=foliage,flySpots=flySpots,verts=nv,tris=ni/3,
     built={mapId=p.mapId,def=p.def,x0=0,y0=0,x1=w-1,y1=h-1,whole=true,heightScale=scale}}
 end
 function W.get(id,scale) return W.maps[key(id,scale)] end

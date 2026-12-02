@@ -2,6 +2,7 @@
 -- No collision or event edits.
 local use=...
 local G={}
+local Placements=use("environment_placements")
 local specs={
  {'PEWTERCITYGYM',13,16,'stone',6,2},
  {'CERULEANCITYGYM',17,20,'pool',7,5},
@@ -255,6 +256,7 @@ end
 local function packedMesh(p,s,data,tick,format,roofOnly,sharedTex)
  if not reader then return nil end
  local raw=reader('interiors/gyms/'..s.asset..(roofOnly and '_roof' or '')..'.bin')
+ raw=Placements.decode(raw,reader,tick)
  if type(raw)~='string' or #raw<16 or (raw:sub(1,4)~='GYM1' and raw:sub(1,4)~='GYM2' and raw:sub(1,4)~='GYM3') then return nil end
  local function u16(k) local a,b=raw:byte(k,k+1);if not b then return nil end;return a+b*256 end
  local function i16(k) local v=u16(k);return v>=32768 and v-65536 or v end

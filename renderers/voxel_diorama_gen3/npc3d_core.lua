@@ -16,6 +16,7 @@ local Ranch = nil
 local TrainerIdentity = nil
 local FreeHeading = nil -- visual-only 360-degree player heading from Test40 movement
 local RunState = nil -- read-only visual sprint detection for Test40 free walking
+local GaitClock = nil -- independent NPC locomotion animation clock
 -- The animation is frozen at the seated hold frame; never loops through
 -- rising from a chair (unlike general idle animation sampling).
 local sitClips = {}
@@ -638,6 +639,7 @@ function NPC.init(m, scene)
   Seated=localModule('renderers/voxel_diorama_gen3/seating.lua')
   FreeHeading=localModule('renderers/voxel_diorama_gen3/free_heading.lua')
   RunState=localModule('renderers/voxel_diorama_gen3/run_state.lua')
+  GaitClock=localModule('renderers/voxel_diorama_gen3/npc_gait_clock.lua')
   FlyVisual=localModule('renderers/voxel_diorama_gen3/fly_visual.lua')
   Ranch=localModule('renderers/voxel_diorama_gen3/ranch_missing.lua',m,scene)
   TrainerIdentity=localModule('renderers/voxel_diorama_gen3/trainer_identity.lua')
@@ -666,6 +668,7 @@ local function clearMap()
     if Ranch and i.parts then Ranch.releaseCache(i) end
   end
   instances={}
+  if GaitClock then GaitClock.reset() end
   visible={}
   flyState={}
   lastAudit={}
@@ -1308,6 +1311,12 @@ function NPC.prepare(shown,playerActor,provider,settings,Engine,cell,footInset)
             local now=(love.timer and love.timer.getTime and love.timer.getTime()) or 0
             local heading=(eo==Player and FreeHeading)
                 and FreeHeading.sample(fw,now) or nil
+            -- Rocket arrow floors: native forced movement remains authoritative.
+            -- Rotate the model continuously without altering player facing or collision.
+            if eo==Player and Player.spinning and Player.spinning~=0 and not Player.biking and not Player.surfing then
+              heading=(now*math.pi*4)%(math.pi*2)
+              actualMoving=false;freeMoving=false;nativeMoving=false
+            end
             -- The battle renderer sets this only for its temporary trainer
             -- draw, then restores the actor. Override stale free-walk yaw.
             if eo and type(eo._frlgBattleHeading)=='number' then
@@ -1386,6 +1395,21 @@ function NPC.prepare(shown,playerActor,provider,settings,Engine,cell,footInset)
                 eo==Player,eo,fw,nativeMoving or freeMoving) or false,
               scale=scale or 1,
               t=now}
+            if modelKey=='pokemon_snorlax' or modelKey=='snorlax' then
+              local st=mod.exports.storyEventVisual and mod.exports.storyEventVisual() or {}
+              if st.kind=='snorlax' then
+                a.npc3d.sleepTilt=(1-(st.awake or 0))*math.pi*.43
+                a.npc3d.sleepBreath=.025*math.sin(now*2.4)*(1-(st.awake or 0))
+                a.npc3d.moving=false
+              end
+            end
+            if eo~=Player and mod.exports.storyEventActor then
+              pcall(mod.exports.storyEventActor,a.npc3d,eo,cell,settings.playerGroundAt,now)
+            end
+            a.npc3d.thirdActor=thirdActor
+            -- Native human object IDs and custom human story actors only.
+            local gfx=numericGfx(eo)
+            a.npc3d.humanGait=eo~=Player and (thirdActor or (gfx and gfx>=0 and gfx<=91)) or false
             visible[#visible+1]=a.npc3d
             if eo==Player then
               if not Player.fishing or type(settings.playerGroundAt)=='function' then
@@ -1460,7 +1484,8 @@ function NPC.prepare(shown,playerActor,provider,settings,Engine,cell,footInset)
   for _,b in ipairs(settings.battleTrainerCast or {}) do
     local e=b.actor
     local rival=TrainerIdentity and TrainerIdentity.rivalModel(b.trainerId,e and numericGfx(e),b.mapId or mapId,Engine)
-    local key=rival or b.model or (e and modelFor(e,Engine)) or
+    local named=TrainerIdentity and TrainerIdentity.storyModel(b.trainerId,assetIndex or {})
+    local key=rival or named or b.model or (e and modelFor(e,Engine)) or
       (TrainerIdentity and TrainerIdentity.battleModel(b.trainerId,Engine,assetIndex or {}))
     local asset=key and assetFor(key)
     local floor=nil
@@ -1474,6 +1499,7 @@ function NPC.prepare(shown,playerActor,provider,settings,Engine,cell,footInset)
       visible[#visible+1]={id=id,key=key,asset=asset,x=b.x,y=b.y,z=floor,
         lr=1,lg=1,lb=1,heading=b.heading,facing=e and e.facing or 'down',
         moving=false,running=false,scale=tonumber(settings.npcModelScale) or 1,
+        thirdActor=e and e.runtime==true and (e.owner=='frlg_3d_character_starter_select:third_green' or e.owner=='frlg_3d_character_starter_select:third_red' or e.owner=='frlg_3d_character_starter_select:third_leaf'),
         t=(love.timer and love.timer.getTime and love.timer.getTime()) or 0}
       counts.battleTrainerCast=(counts.battleTrainerCast or 0)+1
       counts.battleTrainerModels=counts.battleTrainerModels or {};counts.battleTrainerModels[b.slot]=key
@@ -1487,10 +1513,10 @@ function NPC.prepare(shown,playerActor,provider,settings,Engine,cell,footInset)
       local row=visible[i]
       if row.id=='player' then
         if seenPlayer then table.remove(visible,i) else seenPlayer=true end
-      elseif row.key=='red' or row.key=='leaf'
+      elseif not row.thirdActor and (row.key=='red' or row.key=='leaf'
           or row.key=='red_cycling' or row.key=='leaf_cycling'
           or row.key=='red_surf' or row.key=='leaf_surf'
-          or row.key=='red_fishing' or row.key=='leaf_fishing' then
+          or row.key=='red_fishing' or row.key=='leaf_fishing') then
         table.remove(visible,i)
       end
     end
@@ -1597,6 +1623,40 @@ function NPC.prepare(shown,playerActor,provider,settings,Engine,cell,footInset)
   else
     flyState={}
   end
+  local story=mod.exports.storyEventVisual and mod.exports.storyEventVisual() or {}
+  if story.kind=='ghost' and (story.phase=='ghost' or story.phase=='spirit') and playerX and playerY then
+    local B=Engine.get('src.core.game3.battle')
+    if not (B and B.isActive and B.isActive()) and story.t<8 then
+      local key=story.phase=='spirit' and 'ranch_105' or 'ghost'
+      local a=assetFor(key)
+      if not a then key='ghost';a=assetFor(key) end
+      local x,y=11*cell+cell*.5,16*cell+cell*.5
+      local z
+      if type(settings.playerGroundAt)=='function' then local ok,v=pcall(settings.playerGroundAt,x,y);if ok then z=v end end
+      if a and type(z)=='number' then
+        local fade=math.min(1,story.t/.45)* (story.phase=='spirit' and math.max(0,1-story.t/3.5) or 1)
+        if fade>0.03 then
+          visible[#visible+1]={id='story:tower:spirit',key=key,asset=a,x=x,y=y,z=z+3+math.sin(story.now*2.5)*1.4+(story.phase=='spirit' and story.t*3 or 0),lr=.72,lg=.84,lb=1,
+            scale=.9*math.max(.2,fade),storyAlpha=.75*fade,facing='up',moving=false,running=false,t=story.now}
+          counts.storyGhost=1
+        end
+      end
+    end
+  end
+  if mod.exports.seviiCompanion and not effect and #(settings.battleTrainerCast or {})==0 then
+    local ok,trainer,mon=pcall(mod.exports.seviiCompanion,flyNow)
+    if ok then
+      for i,q in pairs({[1]=trainer,[2]=mon}) do
+        local a=assetFor(q.key)
+        local x,y=q.x*cell+cell/2,q.y*cell+cell-footInset
+        local floor
+        if type(settings.playerGroundAt)=='function' then local yes,z=pcall(settings.playerGroundAt,x,y);if yes then floor=z end end
+        if a and type(floor)=='number' then
+          visible[#visible+1]={id='sevii-companion:'..i,key=q.key,asset=a,x=x,y=y,z=floor,lr=1,lg=1,lb=1,facing=q.facing,moving=q.moving,running=q.running,scale=i==1 and (tonumber(settings.npcModelScale) or 1) or 1,t=flyNow,thirdActor=true,humanGait=i==1}
+        end
+      end
+    end
+  end
   prepareCenterAssistant(all,provider,settings,Engine,cell,counts)
   counts.map=mapId
   lastAudit=counts
@@ -1644,6 +1704,12 @@ local function poseFor(actor)
   -- pre-Test54 20-Hz sample cadence. LEAF's approved 30-Hz ride is intact.
   local hz=(a.key=='leaf_cycling') and 30 or 20
   local tick=math.floor(t*hz)/hz
+  -- Only authored human NPC locomotion: no player, Pokemon, cycling,
+  -- special poses, or idle/gesture clip retiming. Faster foot cadence
+  -- leaves the engine's native movement and event timing untouched.
+  if GaitClock and actor.humanGait and actor.id~='player' then
+    tick=GaitClock.sample(actor,clip,catalog and catalog[a.anim],tick)
+  end
   local ok,result=pcall(animator.evaluate,a.anim,clip,tick)
   if not ok then warnOnce('clip:'..a.anim, tostring(result));return nil end
   if not result or #result~=#a.base then return nil end
@@ -1800,6 +1866,14 @@ function NPC.draw(send,style,enableSilhouettes,playerOpacity)
         end
         local cs,sn=math.cos(theta),math.sin(theta)
         local sc=o.scale or 1
+        local sleepS,sleepC,sleepFloor
+        if o.sleepTilt then
+          sleepS,sleepC=math.sin(o.sleepTilt),math.cos(o.sleepTilt)
+          sleepFloor=math.huge
+          for _,v in ipairs(a.base) do
+            sleepFloor=math.min(sleepFloor,(v[2]-a.midHeight)*sleepC+v[3]*sleepS)
+          end
+        end
         local shadeR,shadeG,shadeB=o.lr or 1,o.lg or 1,o.lb or 1
         local vertices={}
         local smooth=a.surfSmooth
@@ -1830,6 +1904,11 @@ function NPC.draw(send,style,enableSilhouettes,playerOpacity)
             up=(z-(a.minDepth or -4))*sc
           else
             sx,sy,up=x*sc,z*sc,y*sc
+            if sleepS then
+              local h=y-a.midHeight
+              sy=(z*sleepC-h*sleepS)*sc
+              up=(h*sleepC+z*sleepS-sleepFloor)*sc*(1+(o.sleepBreath or 0))
+            end
           end
           local lx=shade(lit,style)
           -- RED bike was exported with the lowest tyre 3.98 model units
@@ -1843,7 +1922,7 @@ function NPC.draw(send,style,enableSilhouettes,playerOpacity)
             and math.max(0,-(a.minHeight or 0))*sc+0.5 or 0
           vertices[i]={o.x+sx*cs+sy*sn,o.y-sx*sn+sy*cs,
             o.z+up-bikeLift+surfLift,
-            u,vv,0,0,shadeR*lx,shadeG*lx,shadeB*lx,1}
+            u,vv,0,0,shadeR*lx,shadeG*lx,shadeB*lx,o.storyAlpha or 1}
         end
         if not cache.mesh then
           cache.mesh=love.graphics.newMesh(Scene.FORMAT,vertices,'triangles','dynamic')

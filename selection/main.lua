@@ -16,6 +16,8 @@ local function install()
   if type(show)~='function' or type(handle)~='function' then
     mod.log:warn('3D Selection: native gender task unavailable; using vanilla.');return
   end
+  local okIntro,errIntro=pcall(localModule,'intro3d.lua',mod)
+  if not okIntro then mod.log:warn('Intro 3D unavailable: %s',tostring(errIntro)) end
   local View=localModule('turntable.lua',mod,localModule)
   local Story=localModule('starter_story.lua',mod)
   local okRoute,errRoute=pcall(localModule,'route2_story.lua',mod)
@@ -24,6 +26,8 @@ local function install()
   if not okExpanded then mod.log:warn('Expanded story unavailable: %s',tostring(errExpanded)) end
   local okHome,errHome=pcall(localModule,'home_story.lua',mod)
   if not okHome then mod.log:warn('Opening house story unavailable: %s',tostring(errHome)) end
+  local okSevii,errSevii=pcall(localModule,'sevii_story.lua',mod)
+  if not okSevii then mod.log:warn('Sevii Chronicles unavailable: %s',tostring(errSevii)) end
   local function warn(err) mod.log:warn('3D Selection fallback: %s',tostring(err)) end
   local function sound(id) if id then pcall(Audio.playSe,id) end end
   -- The carousel order is Bulbasaur / Squirtle / Charmander; the
@@ -122,9 +126,15 @@ local function install()
     local scene=currentSelection(game)
     if not scene then return result end
     local g=love.graphics
+    -- The host/OmniUI owns its font, shader and framebuffer. The selection
+    -- scene is only an overlay and must return exactly the incoming state.
+    local font=g.getFont and g.getFont() or nil
+    local shader=g.getShader and g.getShader() or nil
     g.push('all')
     local ok,err=pcall(View.draw,scene._frlgSelect,viewport)
     g.pop()
+    if font and g.getFont and g.setFont and g.getFont()~=font then g.setFont(font) end
+    if g.getShader and g.setShader and g.getShader()~=shader then g.setShader(shader) end
     if not ok then
       stopCry(scene._frlgSelect)
       scene._frlgSelect=nil;scene._frlgSelectFailed=true;warn(err)

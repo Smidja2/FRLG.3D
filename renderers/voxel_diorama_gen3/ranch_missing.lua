@@ -87,7 +87,7 @@ function M.draw(o,send,scene,cache,style)
   local a=o.asset
   local rig=a and a.rig
   if not rig or not rig.parts then return false end
-  local state=o.moving and 'walk' or 'idle'
+  local state=o.sleepTilt and o.sleepTilt>.2 and 'sleep' or (o.moving and 'walk' or 'idle')
   if a.lastState~=state and type(rig.setState)=='function' then
     rig:setState(state);a.lastState=state
   end
@@ -112,7 +112,7 @@ function M.draw(o,send,scene,cache,style)
         local h=(v[2]-a.floor)*s
         local lit=shade(v[6],style)
         vertices[i]={o.x+x*cs+y*sn,o.y-x*sn+y*cs,o.z+h,
-          v[4] or 0,v[5] or 0,0,0,cr*lit,cg*lit,cb*lit,1}
+          v[4] or 0,v[5] or 0,0,0,cr*lit,cg*lit,cb*lit,o.storyAlpha or 1}
       end
       local mesh=parts[pi]
       if not mesh or mesh:getVertexCount()~=#vertices then

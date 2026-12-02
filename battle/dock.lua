@@ -71,11 +71,10 @@ function M.layout(r,game,anchors)
     for _,a in ipairs(anchors) do
       local w,h=a.w*r.Ux*factor,a.h*r.Uy*factor
       local x,y,score
-      if a.anchor=='frlg-enemy' then x,y,score=position(b,w,h,b.x,b.y,blockers)
-      elseif a.anchor=='frlg-player' then x,y,score=position(b,w,h,b.x+b.w-w,b.y,blockers)
+      if a.anchor=='frlg-player' then x,y,score=position(b,w,h,b.x,b.y,blockers)
+      elseif a.anchor=='frlg-enemy' then x,y,score=position(b,w,h,b.x+b.w-w,b.y,blockers)
       else
-        local px=b.x+b.w-w;local py=b.y+b.h-h
-        if mobile then px=b.x+b.w*.68-w/2 end
+        local px=b.x+(b.w-w)/2;local py=b.y+b.h-h
         x,y,score=position(b,w,h,px,py,blockers)
       end
       if score>=1000 then valid=false end
@@ -118,7 +117,9 @@ local function legacyPresent(R,g,game,draw)
     -- On touch devices leave room for the A/B controls along the right edge.
     local mx=r.vuw*(mobile and .17 or .018)
     local my=r.vuh*(mobile and .06 or .025)
-    return math.max(r.vux,r.vux+r.vuw-dw-mx),math.max(r.vuy,r.vuy+r.vuh-dh-my),dw,dh
+    local b=bounds(r,mobile);local _,obs=controls(game,r)
+    local x,y=position(b,dw,dh,b.x+(b.w-dw)/2,b.y+b.h-dh,obs)
+    return x,y,dw,dh
   end
   local success,err=pcall(draw)
   R.frameRects,R.placeUIAnchor,R.uiAnchors=oldRects,oldPlace,oldAnchors
@@ -145,8 +146,6 @@ function M.regions(st,Anim,UI,canvas)
 end
 function M.present(R,g,game,draw,responsive,st,Anim,UI)
   if not responsive or not R.frameRects or not R.placeUIAnchor then return legacyPresent(R,g,game,draw) end
-  local w,h=g.getDimensions()
-  if w/h<1.65 then return legacyPresent(R,g,game,draw) end
   local anchors=M.regions(st,Anim,UI,R.canvas)
   -- In native intro/slide states, use the exact V18 composition.
   if #anchors==0 then return legacyPresent(R,g,game,draw) end

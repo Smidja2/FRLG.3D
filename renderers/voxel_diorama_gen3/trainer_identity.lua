@@ -65,6 +65,7 @@ local byClass={ [57]='youngster',[58]='bug_catcher',[59]='lass',[60]='sailor',[6
 -- Paired portraits describe two characters, not an individual. Keep each actor's sprite identity.
 local pairPic={ [127]=true,[128]=true,[129]=true,[130]=true,[131]=true }
 local pairClass={ [92]=true,[93]=true,[94]=true,[95]=true,[96]=true }
+local storyByTrainer={[543]="rocket_executive_f",[544]="rocket_executive_m",[545]="scientist_m"}
 local cache={}
 local scriptCache=setmetatable({}, {__mode="k"})
 local function trainerId(eo,Engine)
@@ -129,11 +130,17 @@ function M.rivalModel(tid,gfx,map,Engine)
   end
   return 'blue'
 end
+function M.storyModel(tid,index)
+  local key=storyByTrainer[tonumber(tid)]
+  return key and index[key] and key or nil
+end
 function M.reset() cache={};scriptCache=setmetatable({}, {__mode="k"}) end
 -- Battle-only identity for a separate stage with no native map actor.
 -- Paired portraits cannot safely be converted into a single guessed NPC.
 function M.battleModel(tid,Engine,index)
   if not tid or not Engine then return nil end
+  local named=storyByTrainer[tonumber(tid)]
+  if named and index[named] then return named end
   local rival=rivalById(tid)
   if rival and index[rival] then return rival end
   local T=Engine.get('src.core.game3.scripting.trainers')
@@ -156,6 +163,8 @@ function M.resolve(eo,gfx,base,Engine,index)
   if not gfx or gfx<16 or gfx>62 or not Engine then return base end
   local tid=trainerId(eo,Engine)
   if not tid then return base end
+  local named=storyByTrainer[tid]
+  if named and index[named] then return named end
   local row=cache[tid]
   if not row then
     local T=Engine.get('src.core.game3.scripting.trainers')

@@ -118,6 +118,9 @@ return function(mod, charactersReady)
     local name=Stage.select(def,Map.current,wet,W.battleInterior and W.battleInterior(),W.oakLabNow and W.oakLabNow(),W.battleGym and W.battleGym(),W.battleMapName and W.battleMapName())
     local ar=Stage.arena(name,double);local enemy,id,enemyB
     if not wild then enemy,id,enemyB=TrainerPair.resolve(O,P,req('src.core.game3.trainer_sight'),Space,req('src.core.game3.vs_seeker_data'),req('src.core.game3.scripting.opcodes'),trainerId,trainerIdB,double) end
+    if name=='Pokemon_Laboratory' and not wild and not double then
+      local blue,bid=TrainerPair.labRival(O,P);if blue then enemy,id=blue,bid end
+    end
     return {stage=name,arena=ar,enemy=enemy,enemyB=enemyB,enemyPos=ar.right,enemyBPos=enemyB and {x=ar.right.x,y=ar.right.y-16},trainerId=trainerId,trainerIdB=trainerIdB,double=double==true,map=Map.current,wild=wild,mons={},t=0,phaseTime=0,phase='',visual=false,
       camera={yaw=0,pitch=37,zoom=1,span=ar.span},rng=(math.floor(love.timer.getTime()*1000)%2147483646)+1}
   end
@@ -127,9 +130,14 @@ return function(mod, charactersReady)
     if not W.flyVisualReady or not W.flyVisualReady() then return nil,'world renderer not ready' end
     if not charactersReady then return nil,'NPC mod inactive' end
     if Family and Family.active then local f=Family.active();if not f or f.name~='frlg' then return nil,'not FRLG' end end
+    local lab=not wild and not double and W.oakLabNow and W.oakLabNow() or false
     local enemy,id,enemyB
     if not wild then
       enemy,id,enemyB=TrainerPair.resolve(O,P,req('src.core.game3.trainer_sight'),Space,req('src.core.game3.vs_seeker_data'),req('src.core.game3.scripting.opcodes'),trainerId,trainerIdB,double)
+    end
+    if lab then
+      enemy,id=TrainerPair.labRival(O,P)
+      if not enemy then return nil,'lab rival actor unavailable' end
     end
     if not wild and not enemy and trainerId then return nil,'trainer actor not available in overworld' end
     local origin={x=P.px+8,y=P.py+8};local elev=C.elevationAt(math.floor(origin.x/16),math.floor(origin.y/16))
@@ -180,9 +188,9 @@ return function(mod, charactersReady)
     end
     local pref=faces[P.facing] or faces.down
     if enemy then local ep={x=enemy.px+8,y=enemy.py+8};local d=A.distance(origin,ep);if d>0 then pref={x=(ep.x-origin.x)/d,y=(ep.y-origin.y)/d} end end
-    local arena,enemyPos,enemyBPos,bystanders=A.localPlan(origin,legal,terrain,pref,enemy,enemyB,others,double,W.flyGroundAt)
+    local arena,enemyPos,enemyBPos,bystanders=A.localPlan(origin,legal,terrain,pref,enemy,enemyB,others,double,W.flyGroundAt,lab)
     if not arena then return nil,'no local arena with safe trainer clearance' end
-    return {arena=arena,bystanders=bystanders,enemy=enemy,enemyB=enemyB,enemyPos=enemyPos,enemyBPos=enemyBPos,trainerId=trainerId,trainerIdB=trainerIdB,double=double==true,map=Map.current,wild=wild,mons={},t=0,phaseTime=0,phase='',visual=false,
+    return {arena=arena,lab=lab,bystanders=bystanders,enemy=enemy,enemyB=enemyB,enemyPos=enemyPos,enemyBPos=enemyBPos,trainerId=trainerId,trainerIdB=trainerIdB,double=double==true,map=Map.current,wild=wild,mons={},t=0,phaseTime=0,phase='',visual=false,
       camera={yaw=math.deg(math.atan2 and math.atan2(-arena.dy,arena.dx) or math.atan(-arena.dy,arena.dx)),pitch=37,zoom=1,span=arena.span},
       rng=(math.floor(love.timer.getTime()*1000)%2147483646)+1}
   end
@@ -373,6 +381,7 @@ return function(mod, charactersReady)
     if not e then return function() end end
     local keys={'px','py','cellX','cellY','facing','moving','targetX','targetY','_frlgBattleHeading','_frlgBattleStageLand','visible','hidden','invisible','surfing','surf','biking','fishing','jumping','raiseX','raiseY'};local old={};for _,k in ipairs(keys) do old[k]=e[k] end
     e.px=p.x-8;e.py=p.y-8;e.cellX=math.floor(p.x/16);e.cellY=math.floor(p.y/16);e.facing=f;e.moving=false;e.targetX=e.cellX;e.targetY=e.cellY;e._frlgBattleHeading=heading;if e==P and not (S and S.stage) and C.isWater and not C.isWater(e.cellX,e.cellY) then e.surfing=false;e.surf=false end;if e~=P then e.visible=true;e.hidden=false;e.invisible=false end
+    if S and S.lab then e.raiseX=0;e.raiseY=0 end
     if S and S.stage then e._frlgBattleStageLand=true;e.surfing=false;e.surf=false;e.biking=false;e.fishing=false;e.jumping=false;e.raiseX=0;e.raiseY=0 end
     return function() for _,k in ipairs(keys) do e[k]=old[k] end end
   end
@@ -594,7 +603,14 @@ return function(mod, charactersReady)
     local function labBattle()
       local W=world();return W and W.oakLabNow and W.oakLabNow() or false
     end
+    local function nativeTowerWild(wild)
+      if not wild then return false end
+      local d=Map and Map.currentDef and Map.currentDef()
+      local zone=mod.exports.storyMapKind and mod.exports.storyMapKind(Map.current,d)
+      return zone=='ghost' or zone=='tower'
+    end
     local function eligible(foe,opts)
+      if nativeTowerWild(opts.wild) then return false end
       return enabled() and not (opts.link or opts.spectate or opts.autoFight or opts.headless or ((opts.firstBattle or opts.firstBattleKind) and not labBattle()) or opts.oldManTutorial or opts.tutorialKind or opts.safari or (foe and (foe.link or foe.oldManTutorial)))
     end
     local function tryPlan(wild,double,trainerId,trainerIdB)
@@ -605,7 +621,7 @@ return function(mod, charactersReady)
     end
     local function fromState()
       if not enabled() or not B.isActive() then return false end
-      local st=B.getState();if not st or st.link or st.safari then return false end
+      local st=B.getState();if not st or st.link or st.safari or nativeTowerWild(st.wild) then return false end
       local k=st.kinds or {}
       if ((k.firstBattle or st.firstBattle) and not labBattle()) or k.tutorial or k.link or k.safari then return false end
       if pending and pending.skip then return false end
@@ -722,6 +738,7 @@ return function(mod, charactersReady)
         if not B.isActive() or not enabled() then local W=world();if W and W.setBattleCameraSession then W.setBattleCameraSession(nil) end;actualDisplay=false;visualReason=nil end
         return present(game,w,h)
       end
+      if nativeTowerWild(B.getState() and B.getState().wild) then actualDisplay=false;visualReason=nil;return present(game,w,h) end
       actualDisplay=true
       local ok,ready,why=pcall(function()
         if fullscreen() then local W=world();if W and W.setBattleCameraSession then W.setBattleCameraSession(nil) end;visualReason=nil;return false,'native full-screen menu' end
@@ -762,7 +779,7 @@ return function(mod, charactersReady)
     -- Also covers another mod replacing Display.present after this one loaded.
     mod.hooks:wrap('render.hud',function(next,game,vp)
       local result=next(game,vp)
-      if B.isActive() and enabled() then
+      if B.isActive() and enabled() and not nativeTowerWild(B.getState() and B.getState().wild) then
         local msg=visualReason
         if not actualDisplay then msg='native display hook not reached' end
         if msg then pcall(function()

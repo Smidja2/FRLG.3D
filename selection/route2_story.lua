@@ -16,6 +16,8 @@ local names={[1]='BULBASAUR',[4]='CHARMANDER',[7]='SQUIRTLE'}
 local dirs={{0,-1,0x11,0x10,0,1,'down'},{1,0,0x13,0x12,2,3,'left'},{-1,0,0x12,0x13,3,2,'right'},{0,1,0x10,0x11,1,0,'up'}}
 local active,failed,attempt,attemptX,attemptY
 local function route(map)
+  local g,n=tostring(map or ''):match('^(%d+)[:/,](%d+)$')
+  if g then return tonumber(g)==3 and tonumber(n)==20 end
   local k=tostring(map or ''):upper():gsub('[^A-Z0-9]','')
   return k=='FRROUTE2' or k=='LGROUTE2' or k=='ROUTE2' or k=='MAPROUTE2'
 end
@@ -86,6 +88,9 @@ local function tick()
   if world and world.mapSetup or Space._pendingOnFrame or Space._deferOnFrameForFade or (Field.callbackPending and Field.callbackPending()) then return end
   local x,y=P.cellX,P.cellY
   if not x or not y or x<1 or x>10 or y<54 or y>81 then return end
+  -- Opening route greeting is never replayed as a late-game random quest.
+  local champion=Flags.getFlag(vm.store,vm.ctx,0x82C);local brock=Flags.getFlag(vm.store,vm.ctx,0x820)
+  if champion==true or champion==1 or brock==true or brock==1 or (tonumber(Flags.getVar(vm.store,vm.ctx,0x7F35)) or 0)>0 then return end
   local species=Flags.getVar(vm.store,vm.ctx,THIRD);local who=Flags.getVar(vm.store,vm.ctx,IDENTITY)
   if not names[species] or (who~=1 and who~=2) or Flags.getVar(vm.store,vm.ctx,DONE)~=0 then return end
   if attemptX==x and attemptY==y then return end

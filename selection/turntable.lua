@@ -19,6 +19,7 @@ local pokemonKeys={'pokemon_bulbasaur','pokemon_squirtle','pokemon_charmander'}
 local starterSpecies={1,7,4}
 local displayNames={'Bulbasaur','Squirtle','Charmander'}
 local starterIds={1,3,2} -- preserve V3 canonical starter-choice indices
+local labels=localModule('scene_labels.lua',mod)
 local animator=localModule('assets/runtime/animation_engine.lua',mod,localModule)
 local function u16(b,i) local a,c=b:byte(i,i+1);return a+c*256 end
 local function u32(b,i) local a,c,d,e=b:byte(i,i+3);return a+c*256+d*65536+e*16777216 end
@@ -163,6 +164,16 @@ local function drawStageTop(g)
   g.setColor(1,1,1,1);g.draw(stageMesh)
   return true
 end
+local function projectedPart(m,pos,x,z,yaw,floor)
+  local c,si=cos(yaw),sin(yaw);local verts={};local mean=0
+  for i,p in ipairs(pos) do
+    local xx,yy,zz=p[1]*m.scale,(p[2]-(floor or m.low))*m.scale,p[3]*m.scale
+    local px,py,d=project(x+xx*c+zz*si,yy,z-xx*si+zz*c)
+    local uv=m.base[i];local light=max(.52,min(1,.48+(uv[6] or 1)*.52))
+    verts[i]={px,py,uv[4],uv[5],light,light,light,1,d};mean=mean+d
+  end
+  return {key=m,verts=verts,faces=m.faces,tex=m.tex,translucent=m.translucent,depth=mean/max(1,#verts)}
+end
 local function drawRows(g,m,pos,x,z,yaw)
   local c,s=cos(yaw),sin(yaw)
   local verts,depth={},{}
@@ -184,56 +195,6 @@ end
 -- Leaf uses the supplied selection-only rigid mesh, not the outdoor rig.
 -- Depth-test her triangles per pixel; average triangle sorting can draw hair
 -- across the face even if the actual hair and face geometry is correct.
-local leafDepth,leafDepthFailed
-local leafRenderScale=3
-local function drawLeafDepth(g,m,pos,x,z,yaw)
-  if leafDepthFailed then return false end
-  g.push('all')
-  local ok,err=pcall(function()
-    local res=max(1,min(6,math.ceil(leafRenderScale)))
-    if not leafDepth or leafDepth.res~=res then
-      local canvas=g.newCanvas(240*res,160*res,{format='rgba8',dpiscale=1})
-      local depth=g.newCanvas(240*res,160*res,{format='depth24',readable=false,dpiscale=1})
-      local shader=g.newShader([[
-        attribute float VertexDepth;
-        vec4 position(mat4 transform_projection, vec4 vertex_position) {
-          vec4 p = transform_projection * vertex_position;
-          float w = 8.0 / max(0.0001, 1.0 - VertexDepth);
-          p *= w;
-          p.z = VertexDepth * p.w;
-          return p;
-        }
-      ]])
-      local mesh=g.newMesh({{'VertexPosition','float',2},{'VertexTexCoord','float',2},
-        {'VertexColor','float',4},{'VertexDepth','float',1}},#m.base,'triangles','dynamic')
-      local indices={}
-      for _,f in ipairs(m.faces) do for k=1,3 do indices[#indices+1]=f[k] end end
-      mesh:setVertexMap(indices);mesh:setTexture(m.tex)
-      canvas:setFilter('linear','linear')
-      leafDepth={canvas=canvas,depth=depth,shader=shader,mesh=mesh,res=res}
-    end
-    local r=leafDepth
-    g.setCanvas({r.canvas,depthstencil=r.depth})
-    g.origin();g.scale(r.res,r.res);g.setScissor();g.setShader(r.shader)
-    g.setDepthMode('less',true);g.setBlendMode('replace');g.setMeshCullMode('none')
-    g.clear(0,0,0,0,false,1)
-    local verts={};local c,si=cos(yaw),sin(yaw)
-    for i,v in ipairs(pos) do
-      local xx,yy,zz=v[1]*m.scale,(v[2]-m.low)*m.scale,v[3]*m.scale
-      local px,py,d=project(x+xx*c+zz*si,yy,z-xx*si+zz*c)
-      local uv=m.base[i];local light=max(0.72,min(1,0.67+(uv[6] or 1)*0.33))
-      verts[i]={px,py,uv[4],uv[5],light,light,light,1,1-8/d}
-    end
-    r.mesh:setVertices(verts);g.setColor(1,1,1,1);g.draw(r.mesh)
-  end)
-  g.pop() -- restore caller's canvas, transform, depth and shader state
-  if not ok then
-    leafDepthFailed=true;mod.log:warn('Leaf selection depth unavailable: %s',tostring(err));return false
-  end
-  g.push('all');g.setShader();g.setDepthMode();g.setColor(1,1,1,1)
-  g.setBlendMode('alpha','premultiplied');g.draw(leafDepth.canvas,0,0,0,1/leafDepth.res,1/leafDepth.res);g.pop()
-  return true
-end
 local function actor(g,m,x,z,yaw,head,t)
   local look=min(math.rad(31),math.atan((cameraY-12)/max(1,cameraZ-z)))*head
   local pos
@@ -255,7 +216,6 @@ local function actor(g,m,x,z,yaw,head,t)
         pos[i]={v[1],v[2]+breath*w,v[3]}
       end
     end
-    if drawLeafDepth(g,m,pos,x,z,yaw) then return end
   else
     pos=assert(animator.evaluate(m.key,'Breathing',t,-look))
   end
@@ -263,6 +223,44 @@ local function actor(g,m,x,z,yaw,head,t)
 end
 -- Prefer the installed Ranch provider. Each part is already a triangle list
 -- with {x,y,z,u,v,shade} rows; project those rows into our HUD renderer.
+-- Selection deliberately does not create or bind a canvas, shader or depth attachment.
+-- Sort triangles across all Ranch materials so eye/body ordering is not merely
+-- determined by the average depth of an entire material group.
+local function drawOrdered(g,parts)
+  local order={}
+  for _,p in ipairs(parts) do
+    for _,f in ipairs(p.faces) do
+      local a,b,c=p.verts[f[1]],p.verts[f[2]],p.verts[f[3]]
+      if a and b and c then order[#order+1]={p=p,f=f,d=(a[9]+b[9]+c[9])/3} end
+    end
+  end
+  if #order==0 then return false end
+  table.sort(order,function(a,b) return a.d>b.d end)
+  -- Reuse each material's existing dynamic mesh. Sort its index map once,
+  -- then submit consecutive runs using draw ranges; no per-frame GPU allocation.
+  local maps,runs={},{}
+  for _,q in ipairs(order) do
+    local p=q.p;local map=maps[p]
+    if not map then map={};maps[p]=map end
+    local run=runs[#runs]
+    if not run or run.p~=p then run={p=p,first=#map+1,count=0};runs[#runs+1]=run end
+    for _,j in ipairs(q.f) do map[#map+1]=j end
+    run.count=run.count+3
+  end
+  for p,idx in pairs(maps) do
+    local rows={}
+    for j,v in ipairs(p.verts) do rows[j]={v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8]} end
+    local mesh=p.key.mesh
+    mesh:setVertices(rows);mesh:setVertexMap(idx);mesh:setTexture(p.tex)
+  end
+  g.setColor(1,1,1,1)
+  for _,run in ipairs(runs) do
+    local mesh=run.p.key.mesh
+    mesh:setDrawRange(run.first,run.count);g.draw(mesh)
+  end
+  for p in pairs(maps) do p.key.mesh:setDrawRange() end
+  return true
+end
 local function ranchModel(i)
   if type(mod.find)~='function' then return nil end
   local ok,h=pcall(mod.find,'RANCH_FIRE_RED_MODELS')
@@ -287,20 +285,17 @@ local function drawRanch(g,r,x,z,yaw,t)
         local faces={};for k=1,#rows,3 do faces[#faces+1]={k,k+1,k+2} end
         m={mesh=mesh,faces=faces,scale=r.scale,low=r.low};r.meshes[j]=m
       end
-      m.base=rows;m.mesh:setTexture(p.texture)
+      m.base=rows;m.tex=p.texture;m.translucent=p.translucent==true;m.mesh:setTexture(p.texture)
       parts[#parts+1]=m
     end
   end
   if #parts==0 then return false end
-  -- Parts generally cover separate body regions; sort their mean depths.
-  local c,si=cos(yaw),sin(yaw)
-  for _,m in ipairs(parts) do
-    local d=0;for _,v in ipairs(m.base) do local _,_,q=project(x+(v[1]*c+v[3]*si)*m.scale,(v[2]-m.low)*m.scale,z+(-v[1]*si+v[3]*c)*m.scale);d=d+q end
-    m.depth=d/#m.base
-  end
-  table.sort(parts,function(a,b)return a.depth>b.depth end)
-  for _,m in ipairs(parts) do drawRows(g,m,m.base,x,z,yaw) end
-  return true
+  local floor=math.huge
+  for _,m in ipairs(parts) do for _,v in ipairs(m.base) do floor=min(floor,v[2]) end end
+  local projected={}
+  for _,m in ipairs(parts) do projected[#projected+1]=projectedPart(m,m.base,x,z,yaw,floor) end
+  return drawOrdered(g,projected)
+
 end
 local function starter(g,m,i,x,z,yaw,t)
   if m.ranch==nil and not m.ranchTried then
@@ -315,16 +310,9 @@ local function starter(g,m,i,x,z,yaw,t)
   for j,v in ipairs(m.base) do pos[j]={v[1],m.low+(v[2]-m.low)*breath,v[3]} end
   drawRows(g,m,pos,x,z,yaw)
 end
-local fonts={}
 local function text(g,str,y,size,color,scale,x)
   g.setColor(color)
-  local px=max(8,math.floor(size*scale+0.5))
-  local font=fonts[px]
-  if not font then font=g.newFont(px);font:setFilter('linear','linear');fonts[px]=font end
-  g.setFont(font)
-  local sc=1/scale
-  local xx=(x or 120)-font:getWidth(str)*sc/2
-  g.print(str,xx,y,0,sc,sc)
+  labels.draw(str,y,x or 120)
 end
 function V.draw(s,viewport)
   local g=love.graphics
@@ -346,7 +334,6 @@ function V.draw(s,viewport)
     g.setColor(0.97-0.13*t,0.97-0.10*t,0.98-0.08*t,1)
     g.rectangle('fill',0,i*h/64,w,h/64+1)
   end
-  leafRenderScale=scale
   g.translate(ox,oy);g.scale(scale,scale)
 
   -- One physical stage, two coplanar paths. The Pokemon stand on the

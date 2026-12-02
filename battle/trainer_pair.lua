@@ -16,11 +16,26 @@ add({739,740,741},72,'blue_champion')
 add({348,349,350},87,'giovanni')
 for _,v in ipairs({{410,735,77,'lorelei_compress_bottom_90_like_breathing'},{411,736,79,'bruno'},{412,737,75,'agatha_compress_bottom_90_like_breathing'},{413,738,74,'lance'}}) do add({v[1],v[2]},v[3],v[4]) end
 for _,v in ipairs({{414,80,'brock'},{415,81,'misty'},{416,82,'surge'},{417,83,'erika'},{418,84,'koga'},{419,86,'blaine'},{420,85,'sabrina'}}) do add({v[1]},v[2],v[3]) end
-function T.storyModel(id) local s=story[tonumber(id)];return s and s.model end
+local split={[31000]={owner='frlg_sevii_chronicles:ruby',model='brendan'},[31001]={owner='frlg_sevii_chronicles:sapphire',model='may'}}
+function T.storyModel(id) local s=story[tonumber(id)] or split[tonumber(id)];return s and s.model end
 local function gfx(e)
   local d=e.def or {};local raw=tonumber(e.graphicsId or e.graphics_id or e.gfxId or e.gfx_id)
   if raw and raw>=0 and raw<152 then return raw end
   return tonumber(e.resolvedGraphicsId or e.resolvedGfxId or d.graphicsId or d.graphics)
+end
+-- The first lab battle has exactly one native Blue actor. The starter
+-- handoff may leave Oak or a ball selected in the script VM; don't use it
+-- as the opponent before the battle state publishes the party ID.
+function T.labRival(O,P)
+  local found
+  for _,lid in ipairs(O._order or {}) do
+    local e=O.find(lid)
+    if e and e~=P and not e.foreign and not e.foreignMap and e.visible~=false and not e.hidden and not e.invisible and type(e.px)=='number' and type(e.py)=='number' and gfx(e)==72 then
+      if found and found~=e then return nil end
+      found=e
+    end
+  end
+  return found,found and tonumber(found.localId) or nil
 end
 local function num(v) local n=tonumber(v);return n and n>0 and n or nil end
 local function dist(a,b) return (a.px-b.px)^2+(a.py-b.py)^2 end
@@ -30,6 +45,10 @@ function T.resolve(O,P,sight,space,rematch,opcodes,tidA,tidB,double)
   local selectedId=ctx and (ctx.selectedLocalId or (ctx.specialVars and ctx.specialVars[0x800F]))
   local selected=selectedId and O.find(selectedId)
   tidA,tidB=num(tidA),num(tidB)
+  local custom=split[tidA]
+  if custom and not double and selected and selected.runtime==true and selected.owner==custom.owner and not selected.foreign and not selected.foreignMap and type(selected.px)=='number' and type(selected.py)=='number' then
+    return selected,tonumber(selected.localId),nil
+  end
   local scripts=space and space.bundle and space.bundle.scripts or {}
   local byAny=rematch and rematch.byAny or {}
   local function same(a,b)

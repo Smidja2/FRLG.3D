@@ -1,7 +1,7 @@
 {
   "id": "voxel_world_gen3",
   "name": "FRLG 3D",
-  "version": "4.16.7-alpha",
+  "version": "4.19.13-alpha",
   "api": 2,
   "entry": "main.lua",
   "profile": "content",
@@ -28,6 +28,5 @@
   ],
   "description": "Recreation of Fire Red in 3D",
   "github": "Tooandorisu/Voxel-Diorama",
-  "experimental": true,
   "affects_link": false
 }

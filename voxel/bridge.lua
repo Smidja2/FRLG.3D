@@ -29,6 +29,8 @@ local Mesher = use("mesher")
 local Camera = use("camera")
 local CameraBoom = use("camera_boom")
 local Scene = use("scene")
+local FerryField=use("seagallop_field")
+local Anne=use("ssanne_departure")
 local Cells = use("cells")
 local Engine = use("engine")
 local Lighting = use("lighting")
@@ -44,6 +46,8 @@ local NewGround = use("ground_texture")
 Smoke.init(HF)
 
 local Bridge = {}
+Bridge.storyEvents=use("story_events")
+Bridge.puzzleVisuals=use("puzzle_visuals")
 Bridge.landmarks = use("landmarks")
 function Bridge.isHarbor(def) return def and Cells.family()=="frlg" and Bridge.landmarks.name(def.midLayout)=="SSAnne_Exterior" end
 local movementStatus = nil
@@ -364,15 +368,22 @@ function Bridge.nativeInterior(def, id)
   return not isOutdoor(def)
 end
 
+-- Harbor scripts retain native movement/menu authority without surrendering the 3D renderer.
+local function harborScriptActive()
+  local M = Engine.get("src.core.game3.map")
+  local d=M and M.currentDef and M.currentDef()
+  local seviiHarbor=M and d and Bridge.caveSpec(d,M.current)
+  if Bridge.isHarbor(d) or (seviiHarbor and seviiHarbor.asset=="Sevii_Shared_Harbor") then
+    local sp=Engine.get('src.core.game3.scripting.space')
+    return not not (sp and (sp._pendingOnFrame or (sp.vm and sp.vm.isRunning and sp.vm:isRunning())))
+  end
+  return false
+end
+
 function Bridge.nativeInteriorNow()
   local M = Engine.get("src.core.game3.map")
   local d=M and M.currentDef and M.currentDef()
-  local seviiHarbor= M and d and Bridge.caveSpec(d,M.current)
-  if Bridge.isHarbor(d) or (seviiHarbor and seviiHarbor.asset=="Sevii_Shared_Harbor") then
-    local sp=Engine.get('src.core.game3.scripting.space')
-    if sp and (sp._pendingOnFrame or (sp.vm and sp.vm.isRunning and sp.vm:isRunning())) then return true end
-  end
-  return M and M.currentDef and Bridge.nativeInterior(d, M.current) or false
+  return M and M.currentDef and Bridge.nativeInterior(d,M.current) or false
 end
 
 function Bridge.customRoomNow()
@@ -386,7 +397,7 @@ function Bridge.cinematicInteriorNow()
   return settings.indoorCamera == "cinematic" and Bridge.customInteriorNow()
 end
 function Bridge.nativeControlsNow()
-  return Bridge.nativeInteriorNow() or Bridge.cinematicInteriorNow()
+  return Bridge.nativeInteriorNow() or Bridge.cinematicInteriorNow() or harborScriptActive()
 end
 
 -- the time of day outdoors (daynight.lua), read at most once a second;
@@ -1204,33 +1215,59 @@ local function frameCamera(R, focusX, focusY, fz)
   }),scale
 end
 
+-- The native hide flag belongs to the S.S. Anne event object, not the HM bag.
+-- Read the active save on every capture, including before the harbor is visited.
+function Bridge.shipDocked()
+  if Cells.family()~='frlg' then return false end
+  local space=Engine.get('src.core.game3.scripting.space')
+  local flags=Engine.get('src.core.game3.scripting.flags')
+  local vm=space and space.vm
+  if not (vm and vm.store and flags and type(flags.getFlag)=='function') then return nil end
+  local ok,hidden=pcall(flags.getFlag,vm.store,vm.ctx,0x87)
+  if not ok or hidden==nil then return nil end
+  return hidden==false or hidden==0
+end
 function Bridge.captureLandmarkActors(orig,game,W,H,def)
-  state.shipVisible=false
+  local docked=Bridge.shipDocked()
+  state.shipVisible=docked==true
   state.cutVisible={}
   state.rockActors={}
+  state.ferryActors={}
   local harbor=Bridge.isHarbor(def)
   local Map=Engine.get('src.core.game3.map')
   local entry=Map and Map.current~=nil and Persistent.get(Map.current,settings.heightScale)
+  local frlg=Cells.family()=='frlg'
+  if frlg and Map then
+    local name=entry and entry.mapName or (def and def.midLayout and (Region.nameForLayout(def.midLayout) or use("sevii_region").nameForLayout(def.midLayout) or Bridge.landmarks.name(def.midLayout)))
+    local Sea=Engine.get('src.ui.game3.seagallop')
+    FerryField.observe(Map.current,name,Bridge.caveSpec(def,Map.current),Sea and Sea.isActive and Sea.isActive())
+  end
   local cuts=entry and entry.cutTrees
   if cuts and (not next(cuts) or not Scene.cutTreeReady()) then cuts=nil end
   local rocks=entry and Cells.family()=='frlg' and (isOutdoor(def) or entry.cave)
-  local O=(harbor or cuts or rocks) and Engine.get('src.core.game3.objects')
+  local O=(frlg or harbor or cuts or rocks) and Engine.get('src.core.game3.objects')
   if not O or type(O.forDraw)~='function' then return pcall(orig,game,W,H,{actorsOnly=true,billboard=true}) end
   local original=O.forDraw
   O.forDraw=function(...)
     local src=original(...)
     if type(src)~='table' then return src end
     local out={}
+    local ferryRows={}
     for _,o in ipairs(src) do
       local key=cuts and Bridge.landmarks.cutTreeKey(o)
       local rock=rocks and Bridge.landmarks.liveRock(o)
-      if harbor and Bridge.landmarks.isShipObject(o) then state.shipVisible=true
+      local ferry=frlg and FerryField.object(o,entry and entry.grid and entry.grid.seaLevel or -11)
+      if ferry and Scene.ferryReady(ferry.angle) then
+        ferryRows[#ferryRows+1]=ferry
+      elseif harbor and Bridge.landmarks.isShipObject(o) then
+        if docked==nil then state.shipVisible=true end
       elseif key and cuts[key] then state.cutVisible[key]=true
       elseif rock and Scene.rockReady(rock.kind) then
         local z=HF.surfaceAt(entry.grid,rock.x,rock.y)
         if z~=nil then rock.z=z;state.rockActors[#state.rockActors+1]=rock else out[#out+1]=o end
       else out[#out+1]=o end
     end
+    state.ferryActors=ferryRows
     return out
   end
   local ok,err=pcall(orig,game,W,H,{actorsOnly=true,billboard=true})
@@ -1465,7 +1502,7 @@ function Bridge.captureFrame(orig, game, canvasW, canvasH, opts)
 
   state.pending = {
     game = game, camX = camX, camY = camY, W = W, H = H,
-    actors = actors, sky = sky, skyLow = skyLow, shipVisible=state.shipVisible, cutVisible=state.cutVisible, rockActors=state.rockActors,
+    actors = actors, sky = sky, skyLow = skyLow, shipVisible=state.shipVisible, cutVisible=state.cutVisible, rockActors=state.rockActors, ferryActors=state.ferryActors,
     overlayW = canvasW, overlayH = canvasH,
     nativeDraw = orig, nativeOpts = opts,
   }
@@ -2796,6 +2833,16 @@ function Bridge.renderPending(R)
   local floorZ=safeFloor(fx,fy)
   state.fz=state.fz and state.fz+(floorZ-state.fz)*0.2 or floorZ
   local cam,scale=frameCamera(R,fx,fy,state.fz)
+  local anneScene,anneStore=Anne.scene()
+  local anne=Anne.sample(e.mapName,now(),p.shipVisible,anneScene,anneStore)
+  if e.shipSite and anne.active then cam=Anne.camera(anne,e.shipSite,cam,Camera) end
+  local storyEvent=Bridge.storyEvents.sample(e.mapName,now())
+  local puzzleVisual
+  if not battleView and not anne.active then
+    local ok,v=pcall(Bridge.puzzleVisuals.sample,provider,e.mapName,safeFloor,now())
+    if ok then puzzleVisual=v end
+  end
+  if not battleView and not anne.active then cam=Bridge.storyEvents.camera(storyEvent,cam,Camera) end
   local x1,y1,x2,y2=Camera.visibleRect(cam,40*scaleH,preset().view,state.fz)
   state.viewRect={x1,y1,x2,y2}
   state.viewCells={math.floor(x1/CELL),math.floor(y1/CELL),math.ceil(x2/CELL),math.ceil(y2/CELL)}
@@ -3131,7 +3178,14 @@ function Bridge.renderPending(R)
   Camera.solve(cam)
   if not isOutdoor(provider.def) and not openAir(provider.def) and not battleView then
     local L=provider.layout;local w,h=L.trueWidth or L.width,L.trueHeight or L.height
-    cam.near=math.max(1.5,cam.near);cam.far=math.min(cam.far,math.max(320,math.sqrt(w*w+h*h)*16+192))
+    -- A fixed/long-lens camera can sit farther from the room than its entire
+    -- diagonal. Capping at the room diagonal alone clips the floor, rear wall
+    -- and actors even when they are correctly framed. Include eye distance
+    -- for orbit cameras; keep the original tight bound for the near-player rig.
+    local roomSpan=math.sqrt(w*w+h*h)*16
+    local eyeDistance=cam.placed and 0 or math.max(0,cam.dist or 0)
+    cam.near=math.max(1.5,cam.near)
+    cam.far=math.min(cam.far,math.max(320,eyeDistance+roomSpan+192,cam.near+1))
   end
 
   local skyTop, skyBottom = skyFor(provider.def)
@@ -3241,7 +3295,7 @@ function Bridge.renderPending(R)
   -- are dithered. Never fade unrelated buildings, trees, or distant terrain.
   local revealTargets={}
   local obstructionTarget
-  if settings.revealActors ~= false and not battleView and not e.paintedLab then
+  if settings.revealActors ~= false and not battleView and not e.paintedLab and not anne.active then
     local px,py,pz=fx,groundY,(floorZ or state.fz or 0)+9
     local dx,dy,dz=px-cam.ex,py-cam.ey,pz-cam.ez
     local function dot(axis) return dx*axis[1]+dy*axis[2]+dz*axis[3] end
@@ -3261,11 +3315,19 @@ function Bridge.renderPending(R)
       else overlook={entry=city,sx=-368,sy=56,z=-80} end
     end
   end
+  local ferryActors=p.ferryActors or {}
+  if #ferryActors==0 and Cells.family()=='frlg' and not e.cave and not e.customRoom then
+    local dock=FerryField.dock(e,provider.cell)
+    if dock and Scene.ferryReady(dock.angle) then ferryActors={dock} end
+  end
   local okR = Scene.render({
+    storyEvent=storyEvent,
+    puzzleVisual=puzzleVisual,
+    ferryActors=ferryActors,
     overlook=overlook,
     clouds = clouds, sky = sky, openSky=isOutdoor(provider.def) or openAir(provider.def),
     connected = connected,
-    staticTerrain = e, shipVisible=p.shipVisible, cutVisible=p.cutVisible, rockActors=p.rockActors,
+    staticTerrain = e, shipVisible=anne.visible, anne=anne, anneTime=now(), cutVisible=p.cutVisible, rockActors=p.rockActors,
     showKantoMountains = not e.paintedLab and not e.cave and not e.customZone and settings.kantoMountains ~= false,
     mountainMapPos = Bridge.mountainMapPosition(provider),
     seaStrength = settings.seaStrength or 0,
@@ -3492,12 +3554,23 @@ function Bridge.install()
   local Playfield = Engine.get("src.render.Playfield")
   local Viewport = Engine.get("src.render.GameViewport")
   local ShaderFX = Engine.get("src.render.ShaderFX")
+  -- Custom 3D rooms still use the host's indoor playfield, just like
+  -- Display.present below. Do not detach their Android viewport or feed
+  -- a window-sized canvas into the indoor compositor. A separate 3D battle
+  -- stage is intentionally exempt, as it owns its presentation.
+  local function stagedWorld(R)
+    return (battleView and battleView.stage) or (stageCanvas and R.worldOverride==stageCanvas)
+  end
+  local function roomViewport(R)
+    return not stagedWorld(R) and (Bridge.nativeInteriorNow() or Bridge.customInteriorNow())
+  end
   local function ownsWorld(R)
-    local staged=(battleView and battleView.stage) or (stageCanvas and R.worldOverride==stageCanvas)
-    return Bridge.active() and (staged or not Bridge.nativeInteriorNow())
+    local staged=stagedWorld(R)
+    return Bridge.active() and not roomViewport(R)
       and (staged or state.mobileWorldPass or state.inWorld or battleView~=nil or (state.final~=nil and R.worldOverride==state.final))
   end
   local function fullMetrics(R)
+    if roomViewport(R) then return nil end
     -- Display.present owns the complete outdoor frame, including the early
     -- native playfield calculation before beginWorldPass sets inWorld.
     if state.mobileOutdoorFrame then return state.mobileOutdoorFrame end
@@ -3648,7 +3721,7 @@ function Bridge.install()
   local origBegin = Renderer.beginWorldPass
   Renderer.beginWorldPass = function(self, ...)
     state.inWorld = true
-    state.mobileWorldPass = state.mobileOutdoorFrame~=nil or (settings.mobileFullView and ownsWorld(self) or false)
+    state.mobileWorldPass = not roomViewport(self) and (state.mobileOutdoorFrame~=nil or (settings.mobileFullView and ownsWorld(self) or false))
     if ownsWorld(self) then
       -- The engine may already have opened a cropped window capture; release
       -- its ownership before allocating/rendering our full-aspect 3D scene.
@@ -3670,7 +3743,11 @@ function Bridge.install()
     local outdoorMobile=(state.mobileOutdoorFrame~=nil or (settings.mobileFullView and def and isOutdoor(def)))
       and not Bridge.nativeInteriorNow() and not Bridge.customInteriorNow() and not battleView
       and not (stageCanvas and self.worldOverride==stageCanvas)
-    if outdoorMobile and final and self.worldOverride==final then
+    if roomViewport(self) then
+      -- Keep native viewport capture and its original UI/FX composition.
+      state.mobileWorldPass=false
+      r={origFrame(self,...)}
+    elseif outdoorMobile and final and self.worldOverride==final then
       -- Even when Display.present opened a full window, the native blitter
       -- still assumes the override is already sized for its own viewport.
       -- Always explicitly normalize this outdoor frame and retain the UI pass.
